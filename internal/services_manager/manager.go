@@ -1,12 +1,17 @@
 package services_manager
 
 import (
+	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/encoding"
@@ -22,6 +27,12 @@ import (
 	"eamold/internal/models"
 	"eamold/utils/arc4"
 	"eamold/utils/lzss"
+)
+
+// The largest request body read, and the largest a compressed body may unpack to.
+const (
+	maxRequestBytes      = 1 << 20
+	maxDecompressedBytes = 1 << 20
 )
 
 // All modules must implement this
@@ -53,8 +64,10 @@ type Service interface {
 type servicesManager struct {
 	serviceMap          map[string]Service
 	moduleMapsByService map[string]ModuleMap
-	serviceMapKeyLookup map[string]string
-	config              config.Config
+	// Requests are handled concurrently: the cache of which service accepts a model is guarded.
+	serviceMapKeyLookupLock sync.RWMutex
+	serviceMapKeyLookup     map[string]string
+	config                  config.Config
 }
 
 func (m *servicesManager) ResolveModule(serviceName string, moduleName string) Module {
@@ -73,10 +86,6 @@ func (m *servicesManager) RegisterService(name string, service Service) {
 }
 
 func (m *servicesManager) GetRegisteredServiceModules(model models.ModelString) map[string]Module {
-	if k, ok := m.serviceMapKeyLookup[string(model)]; ok {
-		return m.moduleMapsByService[k]
-	}
-
 	if modules, ok := m.getAcceptingService(model); ok {
 		return modules
 	}
@@ -95,6 +104,11 @@ func (m *servicesManager) UrlPath(name string, module Module) string {
 }
 
 func (m *servicesManager) Url(name string, module Module) string {
+	// The configured keepalive replaces every service's own.
+	if module.Name() == "keepalive" && m.config.Server.Keepalive != "" {
+		return m.config.Server.Keepalive
+	}
+
 	urlOverride := module.Url()
 
 	if urlOverride != nil {
@@ -107,14 +121,19 @@ func (m *servicesManager) Url(name string, module Module) string {
 type MethodLookup map[string]func(models.RequestCall) (any, error)
 
 func (m *servicesManager) getAcceptingService(model models.ModelString) (ModuleMap, bool) {
-	if k, ok := m.serviceMapKeyLookup[string(model)]; ok {
+	m.serviceMapKeyLookupLock.RLock()
+	k, ok := m.serviceMapKeyLookup[string(model)]
+	m.serviceMapKeyLookupLock.RUnlock()
+	if ok {
 		return m.moduleMapsByService[k], ok
 	}
 
 	for serviceKey, service := range m.serviceMap {
 		if service.AcceptsRequest(model) {
 			// Cache service that accepts given model
+			m.serviceMapKeyLookupLock.Lock()
 			m.serviceMapKeyLookup[string(model)] = serviceKey
+			m.serviceMapKeyLookupLock.Unlock()
 			return m.moduleMapsByService[serviceKey], true
 		}
 	}
@@ -147,29 +166,78 @@ func (m *servicesManager) Dispatch(elm models.MethodXmlElement) (any, error) {
 	return nil, fmt.Errorf("unknown call %s %s %s", elm.Model, elm.Module, elm.Method)
 }
 
+// The key in an X-Eamuse-Info header of the form "1-xxxxxxxx-xxxx", or false when the header is not in that form.
+func eamuseInfoKey(value string) (string, bool) {
+	if len(value) != 15 || value[1] != '-' || value[10] != '-' {
+		return "", false
+	}
+
+	key := value[2:10] + value[11:15]
+	if _, err := hex.DecodeString(key); err != nil {
+		return "", false
+	}
+
+	return key, true
+}
+
+// Card PINs never reach the log files.
+var secretAttribute = regexp.MustCompile(`\b((?:ir)?pass)="[^"]*"`)
+
+func redactSecrets(xmlText string) string {
+	return secretAttribute.ReplaceAllString(xmlText, `$1="*"`)
+}
+
+// A model field as a part of a file name.
+var unsafeNameCharacters = regexp.MustCompile(`[^0-9A-Za-z]`)
+
+func safeName(field string) string {
+	return unsafeNameCharacters.ReplaceAllString(field, "_")
+}
+
+func reject(c echo.Context, status int, reason string) error {
+	log.Warnf("rejected request from %s: %s", c.RealIP(), reason)
+	return c.NoContent(status)
+}
+
 func (m *servicesManager) Handler(c echo.Context) error {
 	req := c.Request()
-	body, _ := io.ReadAll(req.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(c.Response(), req.Body, maxRequestBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return reject(c, http.StatusRequestEntityTooLarge, "body too large")
+		}
+		return reject(c, http.StatusBadRequest, "body unreadable")
+	}
 
 	// Decrypt body if needed
-	if v, ok := req.Header["X-Eamuse-Info"]; ok && len(v) == 1 && len(v[0]) == 15 && v[0][1] == '-' && v[0][10] == '-' {
+	key := ""
+	if v, ok := req.Header["X-Eamuse-Info"]; ok {
 		// The first byte of the value seems to correspond with encryption method?
 		// But I've only ever seen 1 here
-		key := v[0][2:10] + v[0][11:15]
-		arc4.XORKeyStream(key, body)
+		var valid bool
+		if len(v) == 1 {
+			key, valid = eamuseInfoKey(v[0])
+		}
+		if !valid {
+			return reject(c, http.StatusBadRequest, "malformed X-Eamuse-Info")
+		}
+		if err := arc4.XORKeyStream(key, body); err != nil {
+			return reject(c, http.StatusBadRequest, "X-Eamuse-Info key unusable")
+		}
 	}
 
 	// Decompress body if needed
 	if v, ok := req.Header["X-Compress"]; ok {
-		if len(v) > 0 && v[0] == "lz77" {
-			decompressed, err := lzss.Decompress(body)
+		if len(v) == 1 && v[0] == "lz77" {
+			decompressed, err := lzss.Decompress(body, maxDecompressedBytes)
 			if err != nil {
-				panic(err)
+				return reject(c, http.StatusBadRequest, err.Error())
 			}
 
 			body = decompressed
-		} else {
-			panic(fmt.Sprintf("unknown compression: %s", v[0]))
+		} else if len(v) != 1 || v[0] != "none" {
+			return reject(c, http.StatusBadRequest, "unknown compression")
 		}
 	}
 
@@ -192,69 +260,67 @@ func (m *servicesManager) Handler(c echo.Context) error {
 	}
 
 	if validEncoding == nil {
-		panic("couldn't find valid encoding for message")
+		return reject(c, http.StatusBadRequest, "no valid encoding")
 	}
 
 	bodyString, _, err := transform.String(validEncoding.NewDecoder(), string(body))
 	if err != nil {
-		panic(err)
+		return reject(c, http.StatusBadRequest, "body does not decode")
 	}
-
-	log.Print(bodyString)
-	log.Printf("validEncoding: %v\n", validEncoding)
 
 	doc := etree.NewDocument()
 	if err := doc.ReadFromString(bodyString); err != nil {
-		panic(err)
+		return reject(c, http.StatusBadRequest, "body is not XML")
+	}
+
+	call := doc.SelectElement("call")
+	if call == nil {
+		return reject(c, http.StatusBadRequest, "no call element")
+	}
+
+	srcid := call.SelectAttrValue("srcid", "")
+	model := call.SelectAttrValue("model", "")
+	modelmodels := models.ModelString(model)
+	if srcid == "" {
+		return reject(c, http.StatusBadRequest, "no srcid")
+	}
+	if !modelmodels.Valid() {
+		return reject(c, http.StatusBadRequest, "malformed model")
 	}
 
 	curTime := time.Now()
 	outputPath := ""
 
+	// Request and response logging is a debugging aid, off unless configured, and kept to the server's own user.
+	if m.config.Server.Logging {
+		outputPath = filepath.Join("output", fmt.Sprintf("%s_%s_%s", safeName(modelmodels.Model()), safeName(modelmodels.Dest()), safeName(modelmodels.Spec())))
+		os.MkdirAll(outputPath, 0o700)
+		os.WriteFile(filepath.Join(outputPath, fmt.Sprintf("%d_request.xml", curTime.UnixNano())), []byte(redactSecrets(bodyString)), 0o600)
+	}
+
 	responses := []any{}
-	if call := doc.SelectElement("call"); call != nil {
-		srcid := call.SelectAttrValue("srcid", "")
-		model := call.SelectAttrValue("model", "")
-
-		if srcid == "" {
-			log.Error(fmt.Errorf("invalid srcid: %s", srcid))
+	for _, methodCall := range call.ChildElements() {
+		elm := models.MethodXmlElement{
+			Model:    modelmodels,
+			SourceId: srcid,
+			Module:   methodCall.Tag,
+			Method:   methodCall.SelectAttrValue("method", ""),
+			Element:  methodCall,
 		}
 
-		if model == "" {
-			log.Error(fmt.Errorf("invalid model: %s", model))
-		}
+		resp, err := m.Dispatch(elm)
 
-		modelmodels := models.ModelString(model)
+		if err != nil {
+			log.Errorf("%s.%s from %s failed: %v", elm.Module, elm.Method, model, err)
 
-		if m.config.Server.Logging {
-			outputPath = fmt.Sprintf("output/%s_%s_%s", modelmodels.Model(), modelmodels.Dest(), modelmodels.Spec())
-			os.MkdirAll(outputPath, os.ModePerm)
-			os.WriteFile(fmt.Sprintf("%s/%d_request.xml", outputPath, curTime.Unix()), []byte(bodyString), os.ModePerm)
-		}
-
-		for _, methodCall := range call.ChildElements() {
-			elm := models.MethodXmlElement{
-				Model:    modelmodels,
-				SourceId: srcid,
-				Module:   methodCall.Tag,
-				Method:   methodCall.SelectAttrValue("method", ""),
-				Element:  methodCall,
-			}
-
-			resp, err := m.Dispatch(elm)
-
-			if err != nil {
-				log.Error(string(body))
-				log.Error(err)
-
-				// TODO: What's the proper way to respond with an error?
-				return c.XML(http.StatusInternalServerError, models.Response{
-					Fault:  -1,
-					Status: -1,
-				})
-			} else {
-				responses = append(responses, resp)
-			}
+			// TODO: What's the proper way to respond with an error?
+			return c.XML(http.StatusInternalServerError, models.Response{
+				Fault:  -1,
+				Status: -1,
+			})
+		} else {
+			log.Infof("%s.%s from %s", elm.Module, elm.Method, model)
+			responses = append(responses, resp)
 		}
 	}
 
@@ -265,8 +331,7 @@ func (m *servicesManager) Handler(c echo.Context) error {
 
 	resp, err := xml.Marshal(respmodels)
 	if err != nil {
-		log.Error(string(body))
-		log.Error(err)
+		log.Errorf("response to %s does not marshal: %v", model, err)
 
 		return c.XML(http.StatusInternalServerError, models.Response{
 			Fault:  -1,
@@ -293,27 +358,29 @@ func (m *servicesManager) Handler(c echo.Context) error {
 		}
 	*/
 
-	log.Printf("resp: %s\n", string(resp))
-	log.Printf("messageEncoding: %v\n", validEncoding)
 	respString, _, err := transform.String(validEncoding.NewEncoder(), string(resp))
 	if err != nil {
-		panic(err)
+		log.Errorf("response to %s does not encode as %v: %v", model, validEncoding, err)
+
+		return c.XML(http.StatusInternalServerError, models.Response{
+			Fault:  -1,
+			Status: -1,
+		})
 	}
 
 	resp = []byte(respString)
 
 	if m.config.Server.Logging {
-		os.WriteFile(fmt.Sprintf("%s/%d_response.xml", outputPath, curTime.Unix()), resp, os.ModePerm)
+		os.WriteFile(filepath.Join(outputPath, fmt.Sprintf("%d_response.xml", curTime.UnixNano())), []byte(redactSecrets(string(resp))), 0o600)
 	}
 
-	// Encrypt response if needed
-	if v, ok := req.Header["X-Eamuse-Info"]; ok && len(v) == 1 && len(v[0]) == 15 && v[0][1] == '-' && v[0][10] == '-' {
-		// The first byte of the value seems to correspond with encryption method?
-		// But I've only ever seen 1 here
-		key := v[0][2:10] + v[0][11:15]
-		arc4.XORKeyStream(key, resp)
+	// Encrypt response if needed: answered in kind, with the request's key.
+	if key != "" {
+		if err := arc4.XORKeyStream(key, resp); err != nil {
+			return reject(c, http.StatusBadRequest, "X-Eamuse-Info key unusable")
+		}
 
-		c.Response().Header().Set("X-Eamuse-Info", v[0])
+		c.Response().Header().Set("X-Eamuse-Info", req.Header.Get("X-Eamuse-Info"))
 	}
 
 	return c.Blob(http.StatusOK, "application/octet-stream", resp)

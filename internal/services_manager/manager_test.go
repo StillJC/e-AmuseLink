@@ -1,0 +1,182 @@
+package services_manager
+
+import (
+	"bytes"
+	"encoding/xml"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/labstack/echo/v4"
+
+	"eamold/internal/config"
+	"eamold/internal/models"
+	"eamold/utils/arc4"
+)
+
+type testReply struct {
+	XMLName xml.Name `xml:"echo"`
+	Value   string   `xml:"value,attr"`
+}
+
+type testModule struct{}
+
+func (testModule) Name() string { return "echo" }
+func (testModule) Url() *string { return nil }
+func (testModule) Dispatch(elm models.MethodXmlElement) (any, error) {
+	return testReply{Value: elm.Element.SelectAttrValue("value", "")}, nil
+}
+
+type testService struct{}
+
+func (testService) AcceptsRequest(model models.ModelString) bool { return model.Model() == "TST" }
+func (testService) GetModuleMap() ModuleMap                     { return ModuleMap{"echo": testModule{}} }
+
+func newTestManager(cfg config.Config) ServicesManager {
+	m := NewServicesManager(cfg)
+	m.RegisterService("TST:*:*:*", testService{})
+	return m
+}
+
+func post(t *testing.T, m ServicesManager, body []byte, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	if err := m.Handler(e.NewContext(req, rec)); err != nil {
+		t.Fatalf("handler returned %v", err)
+	}
+	return rec
+}
+
+const goodCall = `<?xml version="1.0"?><call model="TST:J:A:A:2004000000" srcid="0000000000000000"><echo method="get" value="ok"/></call>`
+
+func TestPlainRequest(t *testing.T) {
+	rec := post(t, newTestManager(config.Config{}), []byte(goodCall), nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<echo value="ok"></echo>`) {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-Eamuse-Info") != "" {
+		t.Fatal("a plain request got an encrypted answer")
+	}
+}
+
+func TestEncryptedRequestAnsweredInKind(t *testing.T) {
+	const info = "1-0123abcd-ef01"
+	body := []byte(goodCall)
+	if err := arc4.XORKeyStream("0123abcdef01", body); err != nil {
+		t.Fatal(err)
+	}
+	rec := post(t, newTestManager(config.Config{}), body, map[string]string{"X-Eamuse-Info": info})
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Eamuse-Info") != info {
+		t.Fatalf("got %d, header %q", rec.Code, rec.Header().Get("X-Eamuse-Info"))
+	}
+	answer := rec.Body.Bytes()
+	if err := arc4.XORKeyStream("0123abcdef01", answer); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(answer), `<echo value="ok"></echo>`) {
+		t.Fatalf("decrypted answer %q", answer)
+	}
+}
+
+func TestRejectedRequests(t *testing.T) {
+	m := newTestManager(config.Config{})
+	cases := []struct {
+		name    string
+		body    string
+		headers map[string]string
+		status  int
+	}{
+		{"too large", strings.Repeat(" ", maxRequestBytes+1), nil, http.StatusRequestEntityTooLarge},
+		{"info too short", goodCall, map[string]string{"X-Eamuse-Info": "1-0123"}, http.StatusBadRequest},
+		{"info not hex", goodCall, map[string]string{"X-Eamuse-Info": "1-0123abcz-ef01"}, http.StatusBadRequest},
+		{"unknown compression", goodCall, map[string]string{"X-Compress": "gzip"}, http.StatusBadRequest},
+		{"not xml", "<call", nil, http.StatusBadRequest},
+		{"no call", `<?xml version="1.0"?><other/>`, nil, http.StatusBadRequest},
+		{"no srcid", `<call model="TST:J:A:A"><echo/></call>`, nil, http.StatusBadRequest},
+		{"no model", `<call srcid="1"><echo/></call>`, nil, http.StatusBadRequest},
+		{"short model", `<call model="TST:J" srcid="1"><echo/></call>`, nil, http.StatusBadRequest},
+		{"lz77 too large", "\x00\x00\x00", map[string]string{"X-Compress": "lz77"}, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		body := []byte(c.body)
+		if c.name == "lz77 too large" {
+			// One literal, then 18-byte back-references repeating it past the limit: 8 items to a flag byte.
+			body = []byte{0x01, '<'}
+			for item := 1; item*18 <= 2*maxDecompressedBytes; item++ {
+				if item%8 == 0 {
+					body = append(body, 0x00)
+				}
+				body = append(body, 0x00, 0x1f)
+			}
+		}
+		rec := post(t, m, body, c.headers)
+		if rec.Code != c.status {
+			t.Errorf("%s: got %d, want %d", c.name, rec.Code, c.status)
+		}
+	}
+}
+
+func TestCompressNoneIsPlain(t *testing.T) {
+	rec := post(t, newTestManager(config.Config{}), []byte(goodCall), map[string]string{"X-Compress": "none"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+func TestConcurrentLookups(t *testing.T) {
+	m := newTestManager(config.Config{})
+	var wg sync.WaitGroup
+	for i := range 64 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			model := models.ModelString("TST:J:A:" + string(rune('A'+i%26)) + ":2004000000")
+			if m.GetRegisteredServiceModules(model) == nil {
+				t.Error("no modules")
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestKeepaliveOverride(t *testing.T) {
+	var cfg config.Config
+	cfg.Server.ServicesUrl = "192.168.50.1"
+	cfg.Server.Keepalive = "pa=133.221.3.1&ga=192.168.0.1"
+	m := NewServicesManager(cfg)
+	constant := "pa=127.0.0.1"
+	if got := m.Url("x", constantModule{"keepalive", &constant}); got != cfg.Server.Keepalive {
+		t.Fatalf("keepalive %q", got)
+	}
+	if got := m.Url("x", constantModule{"ntp", &constant}); got != constant {
+		t.Fatalf("other constant %q", got)
+	}
+	if got := m.Url("x", testModule{}); got != "http://192.168.50.1/" {
+		t.Fatalf("service url %q", got)
+	}
+}
+
+type constantModule struct {
+	name string
+	url  *string
+}
+
+func (c constantModule) Name() string { return c.name }
+func (c constantModule) Url() *string { return c.url }
+func (c constantModule) Dispatch(models.MethodXmlElement) (any, error) {
+	return nil, nil
+}
+
+func TestRedactSecrets(t *testing.T) {
+	got := redactSecrets(`<card pass="1234" irpass="5678" passport="x" name="a"/>`)
+	if got != `<card pass="*" irpass="*" passport="x" name="a"/>` {
+		t.Fatalf("got %q", got)
+	}
+}

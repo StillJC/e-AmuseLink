@@ -1,8 +1,9 @@
 server:
-  host: "0.0.0.0" # Set to 127.0.0.1 to make available only on your own computer
+  host: "127.0.0.1" # Only this computer can connect. Set to 0.0.0.0 to accept connections from other machines
   port: 80
   services_host: "10.1.1.24" # Used to make URLs for services.get endpoint, include port here if required
   logging: False # Save network request and responses to the output folder
+  # keepalive: "pa=127.0.0.1&ga=127.0.0.1&ping=ping://127.0.0.1&ntp=ntp://127.0.0.1" # Replaces every game's keepalive URL
 
 database:
   driver: "sqlite"

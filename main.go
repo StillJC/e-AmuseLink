@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -47,6 +48,10 @@ func main() {
 		panic("must provide valid configuration file")
 	}
 
+	if err := createDatabaseIfMissing(config.Database.Driver, config.Database.DataSource); err != nil {
+		panic(err)
+	}
+
 	db, err := sql.Open(config.Database.Driver, config.Database.DataSource)
 	if err != nil {
 		panic(err)
@@ -69,6 +74,12 @@ func main() {
 	manager.RegisterService(dm10.SERVICE_NAME, dm10.New(manager, db, config.EemallShopServer.ServerAddress))
 
 	e := echo.New()
+
+	// A client that stops sending or reading cannot hold a connection open.
+	e.Server.ReadHeaderTimeout = 10 * time.Second
+	e.Server.ReadTimeout = 30 * time.Second
+	e.Server.WriteTimeout = 30 * time.Second
+	e.Server.IdleTimeout = 60 * time.Second
 
 	e.Use(middleware.Logger())
 	e.Use(middleware.Recover())
@@ -102,6 +113,12 @@ func main() {
 			}
 
 			for _, file := range staticFileList.Files {
+				// Only files inside the folder's data path are served.
+				if !filepath.IsLocal(file.FilePath) {
+					log.Printf("not exposing static file outside %v: %v\n", folder.DataPath, file.FilePath)
+					continue
+				}
+
 				filePath := file.FilePath
 
 				if file.OverridePath != nil {

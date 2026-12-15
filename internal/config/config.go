@@ -16,6 +16,9 @@ type Config struct {
 		ServicesUrl string `yaml:"services_host"`
 
 		Logging bool `yaml:"logging"`
+
+		// When set, the keepalive URL given to every game in place of its service's own.
+		Keepalive string `yaml:"keepalive"`
 	} `yaml:"server"`
 
 	Database struct {
