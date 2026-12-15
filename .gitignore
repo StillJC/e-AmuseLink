@@ -47,6 +47,8 @@ Temporary Items
 !README.md
 !LICENSE
 
+!config.arcadeduck.yml
+
 # !Makefile
 
 # ...even if they are in subdirectories

@@ -1,0 +1,24 @@
+# eamold configuration for the ArcadeDuck emulator's System 573 network unit.
+# Copy this file to config.yml in the folder you run eamold from.
+#
+# The emulated unit sits on a virtual LAN inside the emulator: the cabinet is 192.168.50.2 and the
+# service host is 192.168.50.1. ArcadeDuck connects the cabinet's connections to the service host to
+# the server set in [ArcadeSystem573] NetworkUnitServer (127.0.0.1:8080 here), on this computer only.
+server:
+  host: "127.0.0.1" # Keep the server on this computer; the original protocol is not safe on a network
+  port: 8080 # [ArcadeSystem573] NetworkUnitServer = 127.0.0.1:8080
+  services_host: "192.168.50.1" # The address the emulated cabinet reaches this server at
+  logging: false
+  # The game's own NETWORK CHECK addresses. The emulator answers them on its virtual LAN and never sends
+  # traffic to them: the router always, the other two only while this server accepts connections.
+  keepalive: "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"
+
+database:
+  driver: "sqlite"
+  datasource: "server.db" # Created on first start; an existing database is never replaced
+
+eemall_shopserver:
+  server_addr: "192.168.50.1"
+
+static:
+  expose_folders: false

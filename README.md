@@ -8,6 +8,8 @@ Performance and security was not a focus during development so it is not recomme
 ## Running
 Modify `config.yml` as required for your setup.
 
+To use the server with the ArcadeDuck emulator, copy `config.arcadeduck.yml` to `config.yml`.
+
 Run `go run main.go` from the repository folder to run from source code.
 
 Alternatively, if you are using a pre-built executable from the Releases tab, then run the eamold-(platform)-(arch) executable directly.
