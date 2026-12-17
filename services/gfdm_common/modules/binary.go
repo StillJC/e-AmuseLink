@@ -3,9 +3,9 @@ package modules
 import (
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gfdm_common/models"
-	"eamold/utils"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gfdm_common/models"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type ModuleBinary struct {

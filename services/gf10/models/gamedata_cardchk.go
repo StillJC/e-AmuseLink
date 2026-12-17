@@ -3,7 +3,7 @@ package models
 import (
 	"encoding/xml"
 
-	"eamold/services/gfdm_common/constants"
+	"github.com/StillJC/e-AmuseLink/services/gfdm_common/constants"
 )
 
 type Request_Gamedata_CardChk struct {

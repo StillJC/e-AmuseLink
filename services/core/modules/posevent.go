@@ -4,8 +4,8 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/core/models"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/core/models"
 )
 
 type ModulePosevent struct {

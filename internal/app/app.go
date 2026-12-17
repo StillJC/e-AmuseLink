@@ -1,0 +1,490 @@
+// Package app is the e-AmuseLink server as a component: it owns the data folder, the database and the game service
+// listener, and starts and stops them as one unit. The command line and a future management interface both use it.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	gommonlog "github.com/labstack/gommon/log"
+
+	"github.com/StillJC/e-AmuseLink/internal/config"
+	"github.com/StillJC/e-AmuseLink/internal/database"
+	"github.com/StillJC/e-AmuseLink/internal/datadir"
+	"github.com/StillJC/e-AmuseLink/internal/logfile"
+)
+
+type State string
+
+const (
+	Stopped  State = "stopped"
+	Starting State = "starting"
+	Running  State = "running"
+	Stopping State = "stopping"
+	// The listener stopped serving on its own while Running. Stop releases what is left.
+	Failed State = "failed"
+)
+
+// Log files rotate at 4 MiB with five old files kept: at most 24 MiB of logs.
+const (
+	logMaxBytes = 4 << 20
+	logKeep     = 5
+)
+
+type Options struct {
+	DataDir string
+	// The eamold schemas, from database.LoadSchemas.
+	Schemas *database.Schemas
+	// Allow creating the database file when it is missing although the data folder already had a configuration.
+	// On the first run, when Open writes the default configuration, creation is always allowed.
+	CreateDatabase bool
+	// Log messages also go here, such as to the console. nil for none.
+	Console io.Writer
+}
+
+// App is one server instance. Its methods are safe for concurrent use; Start, Stop, Backup, Restore, Check and Close
+// run one at a time.
+type App struct {
+	op sync.Mutex // serializes Start, Stop, Backup, Restore, Check and Close
+
+	dir      *datadir.Dir
+	schemas  *database.Schemas
+	logFile  *logfile.Writer
+	logOut   io.Writer
+	log      *log.Logger
+	cabinets *cabinetTracker
+
+	allowCreate bool
+
+	// Test seams: wrap the game service's handler, to hold requests in progress, and its listener, to make it fail.
+	wrapHandler  func(http.Handler) http.Handler
+	wrapListener func(net.Listener) net.Listener
+
+	// Resources of a started instance; owned by op.
+	db       *database.Handle
+	srv      *http.Server
+	serveEnd chan struct{}
+
+	statusMu sync.Mutex
+	status   Status
+}
+
+// Status describes the instance at one moment.
+type Status struct {
+	State         State
+	Version       string
+	DataDir       string
+	Database      string
+	SchemaVersion int
+	Address       string // the bound listener, host:port, while running
+	ServicesHost  string // the address games are told to use
+	StartedAt     time.Time
+	LastError     string
+	ended         chan struct{}
+	// Set while the log file cannot be written or rotated; messages still reach the console, if there is one.
+	LogError string
+	Requests uint64 // requests that reached the services since Open
+	Failures uint64 // of those, ones a service call failed in
+	// Cabinets recently seen in requests, most recent first. See Cabinet.
+	Cabinets []Cabinet
+}
+
+// Open takes ownership of the data folder: it makes it if needed, locks it, opens the log, and writes the default
+// configuration on first run. The game service is not started.
+func Open(opts Options) (*App, error) {
+	if opts.Schemas == nil {
+		return nil, errors.New("no schemas")
+	}
+	dir, err := datadir.Open(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+
+	logFile, err := logfile.Open(dir.Join(datadir.LogsDir), "e-AmuseLink", logMaxBytes, logKeep)
+	if err != nil {
+		dir.Close()
+		return nil, fmt.Errorf("opening log: %w", err)
+	}
+	var logOut io.Writer = logFile
+	if opts.Console != nil {
+		logOut = io.MultiWriter(opts.Console, logFile)
+	}
+
+	a := &App{
+		dir:      dir,
+		schemas:  opts.Schemas,
+		logFile:  logFile,
+		logOut:   logOut,
+		log:      log.New(logOut, "", log.LstdFlags),
+		cabinets: newCabinetTracker(),
+	}
+	a.status = Status{State: Stopped, Version: BuildVersion(), DataDir: dir.Path}
+	logFile.ReportErrors(func(err error) {
+		a.setStatus(func(s *Status) { s.LogError = err.Error() })
+		if opts.Console != nil {
+			fmt.Fprintf(opts.Console, "%s warning: %v\n", time.Now().Format("2006/01/02 15:04:05"), err)
+		}
+	})
+
+	for _, p := range dir.Created {
+		a.log.Printf("made %s, which only this user, SYSTEM and administrators can open", p)
+	}
+
+	created, err := dir.CreateConfig(config.Default)
+	if err != nil {
+		a.release()
+		return nil, err
+	}
+	if created {
+		a.log.Printf("first run: wrote %s", dir.Join(datadir.ConfigFile))
+	}
+	a.allowCreate = created || opts.CreateDatabase
+
+	// Checked now so that a bad configuration is reported before anything else happens.
+	if _, _, err := a.loadConfig(); err != nil {
+		a.release()
+		return nil, err
+	}
+
+	a.log.Printf("e-AmuseLink %s, data folder %s", a.status.Version, dir.Path)
+	for _, w := range datadir.PrivacyWarnings(dir.Path) {
+		a.log.Printf("warning: %s", w)
+	}
+	return a, nil
+}
+
+// LogOutput is where the instance's log goes, for other loggers in the process to share.
+func (a *App) LogOutput() io.Writer { return a.logOut }
+
+// RedirectProcessLogs sends the process-wide loggers the eamold services write to, the standard library's and
+// gommon's, to the instance's log and console, and returns a function that sends them back to standard error.
+func (a *App) RedirectProcessLogs() (restore func()) {
+	log.SetOutput(a.logOut)
+	gommonlog.SetOutput(a.logOut)
+	return func() {
+		log.SetOutput(os.Stderr)
+		gommonlog.SetOutput(os.Stderr)
+	}
+}
+
+func (a *App) loadConfig() (*config.Config, string, error) {
+	path := a.dir.Join(datadir.ConfigFile)
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, "", err
+	}
+	warnings, err := cfg.Validate()
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", path, err)
+	}
+	for _, w := range warnings {
+		a.log.Printf("warning: %s", w)
+	}
+
+	dbPath := a.dir.Join(cfg.Database.DataSource)
+	inside, err := a.dir.Contains(dbPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("database path %s: %w", dbPath, err)
+	}
+	if !inside {
+		return nil, "", fmt.Errorf("database path %s leads outside the data folder through a link", dbPath)
+	}
+	return cfg, dbPath, nil
+}
+
+func (a *App) setStatus(update func(*Status)) {
+	a.statusMu.Lock()
+	update(&a.status)
+	a.statusMu.Unlock()
+}
+
+// Status returns the current status. It does not wait for a Start or Stop in progress.
+func (a *App) Status() Status {
+	a.statusMu.Lock()
+	s := a.status
+	a.statusMu.Unlock()
+	s.Requests = a.cabinets.requests.Load()
+	s.Failures = a.cabinets.failures.Load()
+	s.Cabinets = a.cabinets.snapshot()
+	return s
+}
+
+// Start reads the configuration, prepares the database and starts the game service. It returns once the listener
+// is bound and serving, or with an error after releasing everything it acquired.
+func (a *App) Start(ctx context.Context) error {
+	a.op.Lock()
+	defer a.op.Unlock()
+
+	if a.dir == nil {
+		return errors.New("closed")
+	}
+	if a.srv != nil || a.db != nil {
+		return fmt.Errorf("already %s", a.Status().State)
+	}
+	a.setStatus(func(s *Status) { s.State = Starting; s.LastError = "" })
+
+	err := a.start(ctx)
+	if err != nil {
+		a.log.Printf("start failed: %v", err)
+		a.setStatus(func(s *Status) { s.State = Stopped; s.LastError = err.Error() })
+	}
+	return err
+}
+
+func (a *App) start(ctx context.Context) error {
+	cfg, dbPath, err := a.loadConfig()
+	if err != nil {
+		return err
+	}
+
+	db, report, err := database.Prepare(ctx, dbPath, a.dir.Join(datadir.BackupsDir), a.schemas, a.allowCreate)
+	if err != nil {
+		return err
+	}
+	switch {
+	case report.Created:
+		a.log.Printf("created database %s", dbPath)
+	case report.Migrated:
+		a.log.Printf("database %s: %s brought to schema version %d; backup %s", dbPath, report.Found,
+			database.CurrentVersion, report.Backup)
+	}
+	a.allowCreate = false // created now, or it existed: a missing file from here on is a problem to report
+
+	for _, w := range datadir.PrivacyWarnings(dbPath) {
+		a.log.Printf("warning: %s", w)
+	}
+	closeDB := func(cause error) error {
+		if err := db.Close(); err != nil {
+			return fmt.Errorf("%w (and %v)", cause, err)
+		}
+		return cause
+	}
+
+	srv, err := newGameServer(cfg, db.DB, a.dir.Path, a.cabinets, a.log, a.logOut)
+	if err != nil {
+		return closeDB(err)
+	}
+	if a.wrapHandler != nil {
+		srv.Handler = a.wrapHandler(srv.Handler)
+	}
+
+	address := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
+	ln, err := net.Listen("tcp4", address)
+	if err != nil {
+		return closeDB(fmt.Errorf("game service cannot listen on %s (is another server using the port?): %w", address, err))
+	}
+	if a.wrapListener != nil {
+		ln = a.wrapListener(ln)
+	}
+
+	// Running is recorded before serving starts, so that a failure as soon as it starts is recorded after it, never
+	// overwritten by it.
+	end := make(chan struct{})
+	a.db, a.srv, a.serveEnd = db, srv, end
+	bound := ln.Addr().String()
+	a.setStatus(func(s *Status) {
+		s.State = Running
+		s.Address = bound
+		s.ServicesHost = cfg.Server.ServicesUrl
+		s.Database = dbPath
+		s.SchemaVersion = database.CurrentVersion
+		s.StartedAt = time.Now()
+		s.ended = end
+	})
+	a.log.Printf("game service listening on %s; games are told to use %s", bound, cfg.Server.ServicesUrl)
+
+	go func() {
+		err := srv.Serve(ln)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.log.Printf("game service stopped serving: %v", err)
+			a.setStatus(func(s *Status) { s.State = Failed; s.LastError = err.Error() })
+		}
+		close(end)
+	}()
+	return nil
+}
+
+// Ended returns a channel closed when the game service stops serving, whether Stop stopped it or it failed (State
+// is then Failed; Stop releases what is left). nil when the service was never started.
+func (a *App) Ended() <-chan struct{} {
+	a.statusMu.Lock()
+	defer a.statusMu.Unlock()
+	return a.status.ended
+}
+
+// Stop stops accepting requests, waits for the ones in progress to finish, and closes the database. If ctx ends
+// first, Stop returns an error and leaves the database open for the requests still using it; calling Stop again
+// waits again.
+func (a *App) Stop(ctx context.Context) error {
+	a.op.Lock()
+	defer a.op.Unlock()
+	return a.stop(ctx)
+}
+
+func (a *App) stop(ctx context.Context) error {
+	if a.srv == nil && a.db == nil {
+		return nil
+	}
+	a.setStatus(func(s *Status) { s.State = Stopping })
+
+	if a.srv != nil {
+		if err := a.srv.Shutdown(ctx); err != nil {
+			err = fmt.Errorf("requests still in progress; database left open: %w", err)
+			a.log.Printf("stop: %v", err)
+			a.setStatus(func(s *Status) { s.LastError = err.Error() })
+			return err
+		}
+		<-a.serveEnd
+		a.srv, a.serveEnd = nil, nil
+	}
+
+	var closeErr error
+	if a.db != nil {
+		// On failure the database file stays locked until the process ends, since SQLite may still have it open.
+		if closeErr = a.db.Close(); closeErr != nil {
+			a.log.Printf("stop: %v", closeErr)
+		}
+		a.db = nil
+	}
+
+	a.setStatus(func(s *Status) {
+		s.State = Stopped
+		s.Address = ""
+		if closeErr != nil {
+			s.LastError = closeErr.Error()
+		}
+	})
+	a.log.Printf("game service stopped")
+	return closeErr
+}
+
+// Close stops the game service if it runs and releases the data folder. If requests are still in progress when ctx
+// ends, nothing is released. Errors closing the database, the log or the folder lock are returned after everything
+// else has been released.
+func (a *App) Close(ctx context.Context) error {
+	a.op.Lock()
+	defer a.op.Unlock()
+	if a.dir == nil {
+		return nil
+	}
+	err := a.stop(ctx)
+	if a.srv != nil {
+		return err // requests still in progress
+	}
+	a.log.Printf("data folder released")
+	return errors.Join(err, a.release())
+}
+
+func (a *App) release() error {
+	var errs []error
+	if a.logFile != nil {
+		if err := a.logFile.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("closing log: %w", err))
+		}
+	}
+	if a.dir != nil {
+		if err := a.dir.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("releasing data folder lock: %w", err))
+		}
+		a.dir = nil
+	}
+	return errors.Join(errs...)
+}
+
+// databasePath reads the configured database path; for maintenance when stopped.
+func (a *App) databasePath() (string, error) {
+	_, path, err := a.loadConfig()
+	return path, err
+}
+
+// Backup writes a verified backup into the backups folder and returns its path. It works whether or not the game
+// service is running: while it runs, requests continue and the backup is one consistent snapshot.
+func (a *App) Backup(ctx context.Context) (string, error) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	if a.dir == nil {
+		return "", errors.New("closed")
+	}
+
+	var path string
+	var err error
+	if a.db != nil {
+		path, err = database.Backup(ctx, a.db.DB, a.dir.Join(datadir.BackupsDir), "manual", a.schemas)
+	} else {
+		var dbPath string
+		if dbPath, err = a.databasePath(); err == nil {
+			path, err = database.BackupFile(ctx, dbPath, a.dir.Join(datadir.BackupsDir), "manual", a.schemas)
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("backup: %w", err)
+	}
+	a.log.Printf("backup written: %s", path)
+	return path, nil
+}
+
+// Check runs a full integrity check of the database and identifies its schema. The game service must be stopped.
+func (a *App) Check(ctx context.Context) (database.CheckResult, error) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	if err := a.requireStopped(); err != nil {
+		return database.CheckResult{}, err
+	}
+	path, err := a.databasePath()
+	if err != nil {
+		return database.CheckResult{}, err
+	}
+	r, err := database.Check(ctx, path, a.schemas)
+	if err == nil {
+		outcome := "passed"
+		if r.Integrity != nil {
+			outcome = r.Integrity.Error()
+		}
+		a.log.Printf("check of %s: integrity %s; schema %s", path, outcome, r.Classification.Kind)
+	}
+	return r, err
+}
+
+// Restore replaces the database with the backup at src; see database.Restore. The game service must be stopped.
+// It returns the folder in the backups folder that holds the replaced database.
+func (a *App) Restore(ctx context.Context, src string) (string, error) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	if err := a.requireStopped(); err != nil {
+		return "", err
+	}
+	path, err := a.databasePath()
+	if err != nil {
+		return "", err
+	}
+	kept, err := database.Restore(ctx, src, path, a.dir.Join(datadir.BackupsDir), a.schemas)
+	if err != nil {
+		a.log.Printf("restore from %s failed: %v", src, err)
+		return "", err
+	}
+	if kept == "" {
+		a.log.Printf("restored %s from %s", path, src)
+	} else {
+		a.log.Printf("restored %s from %s; the replaced database is in %s", path, src, kept)
+	}
+	return kept, nil
+}
+
+func (a *App) requireStopped() error {
+	if a.dir == nil {
+		return errors.New("closed")
+	}
+	if a.srv != nil || a.db != nil {
+		return errors.New("stop the game service first")
+	}
+	return nil
+}

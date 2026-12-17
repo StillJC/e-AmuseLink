@@ -6,12 +6,12 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gf9/db"
-	"eamold/services/gf9/models"
-	"eamold/services/gfdm_common/constants"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gf9/db"
+	"github.com/StillJC/e-AmuseLink/services/gf9/models"
+	"github.com/StillJC/e-AmuseLink/services/gfdm_common/constants"
 
-	"eamold/utils"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type moduleLocal struct {

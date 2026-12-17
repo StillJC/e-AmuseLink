@@ -8,9 +8,9 @@ import (
 	"github.com/beevik/etree"
 	_ "modernc.org/sqlite"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gf8puv/db"
-	"eamold/services/gf8puv/models"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gf8puv/db"
+	"github.com/StillJC/e-AmuseLink/services/gf8puv/models"
 )
 
 func newTestModule(t *testing.T) (*moduleLocal, *sql.DB) {

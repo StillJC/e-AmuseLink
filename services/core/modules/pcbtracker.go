@@ -5,10 +5,10 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/core/db"
-	"eamold/services/core/models"
-	"eamold/utils"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/core/db"
+	"github.com/StillJC/e-AmuseLink/services/core/models"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type ModulePcbtracker struct {

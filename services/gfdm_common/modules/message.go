@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gfdm_common/models"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gfdm_common/models"
 )
 
 type MessageDataProvider interface {

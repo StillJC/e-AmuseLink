@@ -4,10 +4,10 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gf10/db"
-	"eamold/services/gf10/models"
-	"eamold/utils"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gf10/db"
+	"github.com/StillJC/e-AmuseLink/services/gf10/models"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type ModuleEemall2 struct {

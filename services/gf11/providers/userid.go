@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"eamold/services/gf11/db"
-	common "eamold/services/gfdm_common/modules"
+	"github.com/StillJC/e-AmuseLink/services/gf11/db"
+	common "github.com/StillJC/e-AmuseLink/services/gfdm_common/modules"
 )
 
 type userIdDataProvider struct {

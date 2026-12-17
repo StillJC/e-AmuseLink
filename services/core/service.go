@@ -3,10 +3,10 @@ package core
 import (
 	"database/sql"
 
-	"eamold/internal/models"
-	"eamold/internal/services_manager"
-	"eamold/services/core/db"
-	"eamold/services/core/modules"
+	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
+	"github.com/StillJC/e-AmuseLink/services/core/db"
+	"github.com/StillJC/e-AmuseLink/services/core/modules"
 )
 
 const SERVICE_NAME = "core"

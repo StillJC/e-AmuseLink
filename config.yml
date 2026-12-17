@@ -1,14 +1,15 @@
+# An example e-AmuseLink configuration for a cabinet on a LAN, kept from eamold. e-AmuseLink reads config.yml from
+# its data folder and writes one there on first run; see README.md.
 server:
-  host: "127.0.0.1" # Only this computer can connect. Set to 0.0.0.0 to accept connections from other machines
+  host: "127.0.0.1" # Only this computer can connect; e-AmuseLink accepts no other address, as the protocol is not safe on a network
   port: 80
   services_host: "10.1.1.24" # Used to make URLs for services.get endpoint, include port here if required
-  logging: False # Save network request and responses to the output folder
+  logging: False # No effect: e-AmuseLink never saves request or response contents
   # keepalive: "pa=127.0.0.1&ga=127.0.0.1&ping=ping://127.0.0.1&ntp=ntp://127.0.0.1" # Replaces every game's keepalive URL
 
 database:
   driver: "sqlite"
-  datasource: "server.db"
-  # datasource: ":memory:" # In-memory database (resets on server restart)
+  datasource: "server.db" # A file in the data folder
 
 eemall_shopserver:
   server_addr: "10.1.1.24"
@@ -19,4 +20,4 @@ static:
   #     -
   #       path: "/"
   #       filelist: "static.json"
-  #       datapath: "updates"
+  #       datapath: "updates" # In the data folder

@@ -1,5 +1,5 @@
-# eamold configuration for the ArcadeDuck emulator's System 573 network unit.
-# Copy this file to config.yml in the folder you run eamold from.
+# e-AmuseLink configuration for the ArcadeDuck emulator's System 573 network unit. e-AmuseLink writes these settings
+# to config.yml in its data folder on first run; this copy is for reference.
 #
 # The emulated unit sits on a virtual LAN inside the emulator: the cabinet is 192.168.50.2 and the
 # service host is 192.168.50.1. ArcadeDuck connects the cabinet's connections to the service host to

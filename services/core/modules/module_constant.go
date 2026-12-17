@@ -4,7 +4,7 @@ package modules
 import (
 	"fmt"
 
-	internal_models "eamold/internal/models"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
 )
 
 type ModuleConstant struct {

@@ -1,7 +1,7 @@
 package models
 
 import (
-	"eamold/utils"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type ExRank int

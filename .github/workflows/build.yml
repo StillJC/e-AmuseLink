@@ -1,122 +1,85 @@
-name: Go
+# Tests and builds e-AmuseLink. It publishes nothing: no releases, tags or packages are made here. The builds are
+# kept as workflow artifacts for testing. Releases are made deliberately, from a tagged and reviewed revision.
+name: Test and build
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
     branches: [ "main" ]
+  pull_request:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
       - uses: sqlc-dev/setup-sqlc@v4
+        if: runner.os == 'Linux'
         with:
           sqlc-version: '1.26.0'
 
-      - name: Set up Go 1.22
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.22.x'
-
-      - name: Check generated sqlc
+      - name: Check generated sqlc code is current
+        if: runner.os == 'Linux'
         run: sqlc diff
 
-      - name: Check Go tests
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
         run: go test ./...
 
-
   build:
-    needs: [tests]
+    needs: [ tests ]
     runs-on: ubuntu-latest
 
     strategy:
       matrix:
-        goosarch:
-          - 'darwin/amd64'
-          - 'darwin/arm64'
-          - 'linux/amd64'
-          - 'linux/arm64'
-          - 'windows/amd64'
+        include:
+          - { goos: windows, goarch: amd64, binary: e-AmuseLink.exe }
+          - { goos: linux,   goarch: amd64, binary: e-amuselink }
+          - { goos: linux,   goarch: arm64, binary: e-amuselink }
+          - { goos: darwin,  goarch: arm64, binary: e-amuselink }
+
+    env:
+      CGO_ENABLED: 0
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
 
     steps:
       - uses: actions/checkout@v4
-      - uses: ariga/setup-atlas@v0
-      - uses: sqlc-dev/setup-sqlc@v4
-        with:
-          sqlc-version: '1.26.0'
 
-      - name: Set up Go 1.22
+      - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22.x'
+          go-version-file: go.mod
 
-      - name: Install dependencies
-        run: |
-          go get .
-
-      - name: Get OS and arch info
-        run: |
-          GOOSARCH=${{matrix.goosarch}}
-          GOOS=${GOOSARCH%/*}
-          GOARCH=${GOOSARCH#*/}
-          GOEXT=$(if [ "$GOOS" = "windows" ]; then echo ".exe"; else echo ""; fi)
-          REPOSITORY_NAME=${GITHUB_REPOSITORY#*/}
-          BINARY_NAME=$REPOSITORY_NAME-$GOOS-$GOARCH$GOEXT
-          ARTIFACT_NAME=$REPOSITORY_NAME-$GOOS-$GOARCH-$GITHUB_SHA
-          ARCHIVE_NAME=$ARTIFACT_NAME.zip
-          echo "BINARY_NAME=$BINARY_NAME" >> $GITHUB_ENV
-          echo "GOOS=$GOOS" >> $GITHUB_ENV
-          echo "GOARCH=$GOARCH" >> $GITHUB_ENV
-          echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> $GITHUB_ENV
-          echo "ARCHIVE_NAME=$ARCHIVE_NAME" >> $GITHUB_ENV
-
-      - name: Build SQL
-        run: |
-          sqlc generate
-
+      # The dependencies are exactly those in go.mod and go.sum; the build may not change them.
       - name: Build
         run: |
-          go build -o "dist/$BINARY_NAME" -v
+          go build -mod=readonly -trimpath -o "dist/${{ matrix.binary }}" .
 
-      - name: Prepare SQLite database
-        run: ./update_db.sh dist/server.db
-
-      - name: Prepare dist folder
+      # The licenses and notices go with every copy of the program, and the README says where its source is.
+      - name: Add licenses and README
         run: |
-          cp config.yml dist
-          cp LICENSE dist
-          cp -r updates dist
+          cp LICENSE THIRD_PARTY_NOTICES.md dist/
+          cp -r LICENSES dist/
           cp README.dist.md dist/README.md
-          find . -type f -iname "schema.sql" -exec cat {} >> "dist/schema_for_db_migration.sql" \;
+          echo "${GITHUB_SHA}" > dist/SOURCE-REVISION.txt
 
-      - name: Create dist archive
-        run: zip -r /tmp/${{ env.ARCHIVE_NAME }} .
-        working-directory: dist
-
-      - name: Archive release artifacts
+      - name: Keep the build as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: /tmp/${{ env.ARCHIVE_NAME }}
-
-  release:
-    needs: [build]
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download run artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: /tmp/artifacts
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: release-${{ github.sha }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: /tmp/artifacts/**/*
+          name: e-AmuseLink-${{ matrix.goos }}-${{ matrix.goarch }}-${{ github.sha }}
+          path: dist/

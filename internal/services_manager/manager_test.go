@@ -3,6 +3,7 @@ package services_manager
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,9 +12,9 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"eamold/internal/config"
-	"eamold/internal/models"
-	"eamold/utils/arc4"
+	"github.com/StillJC/e-AmuseLink/internal/config"
+	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/utils/arc4"
 )
 
 type testReply struct {
@@ -174,9 +175,29 @@ func (c constantModule) Dispatch(models.MethodXmlElement) (any, error) {
 	return nil, nil
 }
 
-func TestRedactSecrets(t *testing.T) {
-	got := redactSecrets(`<card pass="1234" irpass="5678" passport="x" name="a"/>`)
-	if got != `<card pass="*" irpass="*" passport="x" name="a"/>` {
-		t.Fatalf("got %q", got)
+type recordingObserver struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (r *recordingObserver) RequestHandled(model models.ModelString, srcid, call string, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, fmt.Sprintf("%s %s %s %v", model.Model(), srcid, call, ok))
+}
+
+func TestObserverSeesParsedRequestsOnly(t *testing.T) {
+	obs := &recordingObserver{}
+	m := NewServicesManagerWithObserver(config.Config{}, obs)
+	m.RegisterService("TST:*:*:*", testService{})
+
+	post(t, m, []byte(goodCall), nil)
+	// No service accepts model ZZZ, so its call fails.
+	post(t, m, []byte(`<call model="ZZZ:J:A:A:2004000000" srcid="0000000000000001"><nope method="x"/></call>`), nil)
+	post(t, m, []byte(`not xml`), nil)
+
+	want := []string{"TST 0000000000000000 echo.get true", "ZZZ 0000000000000001 unrecognized module.unrecognized method false"}
+	if strings.Join(obs.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("observer saw %q, want %q", obs.calls, want)
 	}
 }

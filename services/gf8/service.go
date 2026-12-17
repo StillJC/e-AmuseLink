@@ -3,15 +3,15 @@ package gf8
 import (
 	"database/sql"
 
-	"eamold/internal/models"
-	"eamold/internal/services_manager"
-	"eamold/services/core"
-	core_modules "eamold/services/core/modules"
-	"eamold/services/gf8/db"
-	"eamold/services/gf8/modules"
-	"eamold/services/gf8/providers"
-	gfdm_constants "eamold/services/gfdm_common/constants"
-	gfdm_common "eamold/services/gfdm_common/modules"
+	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
+	"github.com/StillJC/e-AmuseLink/services/core"
+	core_modules "github.com/StillJC/e-AmuseLink/services/core/modules"
+	"github.com/StillJC/e-AmuseLink/services/gf8/db"
+	"github.com/StillJC/e-AmuseLink/services/gf8/modules"
+	"github.com/StillJC/e-AmuseLink/services/gf8/providers"
+	gfdm_constants "github.com/StillJC/e-AmuseLink/services/gfdm_common/constants"
+	gfdm_common "github.com/StillJC/e-AmuseLink/services/gfdm_common/modules"
 )
 
 const SERVICE_NAME = "C08:*:A:*"

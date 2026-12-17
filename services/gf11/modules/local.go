@@ -10,11 +10,12 @@ import (
 	"strings"
 	"time"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gf11/db"
-	"eamold/services/gf11/models"
-	"eamold/services/gfdm_common/constants"
-	"eamold/utils"
+	"github.com/StillJC/e-AmuseLink/internal/logsafe"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gf11/db"
+	"github.com/StillJC/e-AmuseLink/services/gf11/models"
+	"github.com/StillJC/e-AmuseLink/services/gfdm_common/constants"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type moduleLocal struct {
@@ -508,7 +509,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 		Points:   int64(request.ShopRank.Point),
 	})
 	if err != nil {
-		log.Printf("shop err: %v\n", err)
+		log.Printf("gameend: shop points not saved: %s", logsafe.Error(err))
 	}
 
 	// The responses should be generated after all of the score re-ratings are done in case there's more than 1 player

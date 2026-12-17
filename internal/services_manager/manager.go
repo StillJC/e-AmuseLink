@@ -7,12 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/japanese"
@@ -23,10 +19,11 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/gommon/log"
 
-	"eamold/internal/config"
-	"eamold/internal/models"
-	"eamold/utils/arc4"
-	"eamold/utils/lzss"
+	"github.com/StillJC/e-AmuseLink/internal/config"
+	"github.com/StillJC/e-AmuseLink/internal/logsafe"
+	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/utils/arc4"
+	"github.com/StillJC/e-AmuseLink/utils/lzss"
 )
 
 // The largest request body read, and the largest a compressed body may unpack to.
@@ -68,6 +65,13 @@ type servicesManager struct {
 	serviceMapKeyLookupLock sync.RWMutex
 	serviceMapKeyLookup     map[string]string
 	config                  config.Config
+	observer                RequestObserver
+}
+
+// RequestObserver learns of every request that reached the services: one with a valid model and source ID, which the
+// cabinet reports about itself and nothing authenticates. ok is false when a call in it failed.
+type RequestObserver interface {
+	RequestHandled(model models.ModelString, srcid string, call string, ok bool)
 }
 
 func (m *servicesManager) ResolveModule(serviceName string, moduleName string) Module {
@@ -153,13 +157,10 @@ func (m *servicesManager) Dispatch(elm models.MethodXmlElement) (any, error) {
 				continue
 			}
 
-			r, err := callback.Dispatch(elm)
-			if err == nil {
-				// found match
+			// Modules answer "unknown call" for methods they do not have; the call fails only if none answers.
+			if r, err := callback.Dispatch(elm); err == nil {
 				return r, nil
 			}
-
-			log.Printf("err: %v\n", err)
 		}
 	}
 
@@ -180,22 +181,27 @@ func eamuseInfoKey(value string) (string, bool) {
 	return key, true
 }
 
-// Card PINs never reach the log files.
-var secretAttribute = regexp.MustCompile(`\b((?:ir)?pass)="[^"]*"`)
-
-func redactSecrets(xmlText string) string {
-	return secretAttribute.ReplaceAllString(xmlText, `$1="*"`)
+// callLabel names a call for the log by names from the server's own code, never by what the request said alone: the
+// module only if it is one registered for the request's model, and the method only if a module recognized it, which
+// it did unless the call failed as an unknown call. A name made of player data in either place is therefore never
+// logged, whatever its form.
+func (m *servicesManager) callLabel(elm models.MethodXmlElement, err error) string {
+	module := ""
+	if modules, ok := m.getAcceptingService(elm.Model); ok {
+		if _, ok := modules[elm.Module]; ok {
+			module = elm.Module
+		}
+	}
+	method := ""
+	if err == nil || !strings.HasPrefix(err.Error(), "unknown call") {
+		method = elm.Method
+	}
+	return logsafe.Call(module, method)
 }
 
-// A model field as a part of a file name.
-var unsafeNameCharacters = regexp.MustCompile(`[^0-9A-Za-z]`)
-
-func safeName(field string) string {
-	return unsafeNameCharacters.ReplaceAllString(field, "_")
-}
-
+// reject answers a request that does not reach the services. reason is fixed text, never from the request.
 func reject(c echo.Context, status int, reason string) error {
-	log.Warnf("rejected request from %s: %s", c.RealIP(), reason)
+	log.Warnf("rejected request: %s", reason)
 	return c.NoContent(status)
 }
 
@@ -232,7 +238,7 @@ func (m *servicesManager) Handler(c echo.Context) error {
 		if len(v) == 1 && v[0] == "lz77" {
 			decompressed, err := lzss.Decompress(body, maxDecompressedBytes)
 			if err != nil {
-				return reject(c, http.StatusBadRequest, err.Error())
+				return reject(c, http.StatusBadRequest, "compressed body unusable")
 			}
 
 			body = decompressed
@@ -288,18 +294,18 @@ func (m *servicesManager) Handler(c echo.Context) error {
 		return reject(c, http.StatusBadRequest, "malformed model")
 	}
 
-	curTime := time.Now()
-	outputPath := ""
-
-	// Request and response logging is a debugging aid, off unless configured, and kept to the server's own user.
-	if m.config.Server.Logging {
-		outputPath = filepath.Join("output", fmt.Sprintf("%s_%s_%s", safeName(modelmodels.Model()), safeName(modelmodels.Dest()), safeName(modelmodels.Spec())))
-		os.MkdirAll(outputPath, 0o700)
-		os.WriteFile(filepath.Join(outputPath, fmt.Sprintf("%d_request.xml", curTime.UnixNano())), []byte(redactSecrets(bodyString)), 0o600)
+	// Request and response payloads are never written anywhere: they carry card numbers, PINs and player data. What
+	// is logged about a request is its model in the form of one, the names of its calls when the server's own code
+	// knows them (see callLabel), and a failure by its kind only; see logsafe.
+	modelLabel := logsafe.Model(model)
+	firstCall := ""
+	ok := false
+	if m.observer != nil {
+		defer func() { m.observer.RequestHandled(modelmodels, srcid, firstCall, ok) }()
 	}
 
 	responses := []any{}
-	for _, methodCall := range call.ChildElements() {
+	for i, methodCall := range call.ChildElements() {
 		elm := models.MethodXmlElement{
 			Model:    modelmodels,
 			SourceId: srcid,
@@ -309,9 +315,13 @@ func (m *servicesManager) Handler(c echo.Context) error {
 		}
 
 		resp, err := m.Dispatch(elm)
+		label := m.callLabel(elm, err)
+		if i == 0 {
+			firstCall = label
+		}
 
 		if err != nil {
-			log.Errorf("%s.%s from %s failed: %v", elm.Module, elm.Method, model, err)
+			log.Errorf("%s from %s failed: %s", label, modelLabel, logsafe.Error(err))
 
 			// TODO: What's the proper way to respond with an error?
 			return c.XML(http.StatusInternalServerError, models.Response{
@@ -319,7 +329,7 @@ func (m *servicesManager) Handler(c echo.Context) error {
 				Status: -1,
 			})
 		} else {
-			log.Infof("%s.%s from %s", elm.Module, elm.Method, model)
+			log.Infof("%s from %s", label, modelLabel)
 			responses = append(responses, resp)
 		}
 	}
@@ -331,7 +341,7 @@ func (m *servicesManager) Handler(c echo.Context) error {
 
 	resp, err := xml.Marshal(respmodels)
 	if err != nil {
-		log.Errorf("response to %s does not marshal: %v", model, err)
+		log.Errorf("response to %s does not marshal: %s", modelLabel, logsafe.Error(err))
 
 		return c.XML(http.StatusInternalServerError, models.Response{
 			Fault:  -1,
@@ -360,7 +370,7 @@ func (m *servicesManager) Handler(c echo.Context) error {
 
 	respString, _, err := transform.String(validEncoding.NewEncoder(), string(resp))
 	if err != nil {
-		log.Errorf("response to %s does not encode as %v: %v", model, validEncoding, err)
+		log.Errorf("response to %s does not encode in the request's encoding: %s", modelLabel, logsafe.Error(err))
 
 		return c.XML(http.StatusInternalServerError, models.Response{
 			Fault:  -1,
@@ -369,10 +379,6 @@ func (m *servicesManager) Handler(c echo.Context) error {
 	}
 
 	resp = []byte(respString)
-
-	if m.config.Server.Logging {
-		os.WriteFile(filepath.Join(outputPath, fmt.Sprintf("%d_response.xml", curTime.UnixNano())), []byte(redactSecrets(string(resp))), 0o600)
-	}
 
 	// Encrypt response if needed: answered in kind, with the request's key.
 	if key != "" {
@@ -383,14 +389,21 @@ func (m *servicesManager) Handler(c echo.Context) error {
 		c.Response().Header().Set("X-Eamuse-Info", req.Header.Get("X-Eamuse-Info"))
 	}
 
+	ok = true
 	return c.Blob(http.StatusOK, "application/octet-stream", resp)
 }
 
 func NewServicesManager(config config.Config) ServicesManager {
+	return NewServicesManagerWithObserver(config, nil)
+}
+
+// NewServicesManagerWithObserver is NewServicesManager with an observer told of each request; nil for none.
+func NewServicesManagerWithObserver(config config.Config, observer RequestObserver) ServicesManager {
 	return &servicesManager{
 		serviceMap:          map[string]Service{},
 		moduleMapsByService: map[string]ModuleMap{},
 		serviceMapKeyLookup: map[string]string{},
 		config:              config,
+		observer:            observer,
 	}
 }

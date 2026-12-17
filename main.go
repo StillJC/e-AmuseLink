@@ -1,160 +1,193 @@
+// e-AmuseLink: a self-hosted server for first-generation e-AMUSEMENT games, based on eamold.
 package main
+
+// The Windows executable's icon. Run after changing e-AmuseLink_icon.ico; the generated file is kept in the repository.
+//go:generate go run ./tools/winres -ico e-AmuseLink_icon.ico -o rsrc_windows_amd64.syso
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
+	"embed"
+	"errors"
+	"flag"
 	"fmt"
-	"io"
-	"log"
-	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"path"
-	"path/filepath"
+	"syscall"
 	"time"
 
-	_ "modernc.org/sqlite"
-
-	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
-
-	"eamold/internal/config"
-	"eamold/internal/services_manager"
-
-	"eamold/services/core"
-
-	"eamold/services/dm10"
-	"eamold/services/dm7"
-	"eamold/services/dm7puv"
-	"eamold/services/dm8"
-	"eamold/services/dm9"
-
-	"eamold/services/gf10"
-	"eamold/services/gf11"
-	"eamold/services/gf8"
-	"eamold/services/gf8puv"
-	"eamold/services/gf9"
+	"github.com/StillJC/e-AmuseLink/internal/app"
+	"github.com/StillJC/e-AmuseLink/internal/database"
+	"github.com/StillJC/e-AmuseLink/internal/datadir"
 )
 
+// The schema of every service, applied in name order (core first) to a new database.
+//
+//go:embed services/*/sql/schema.sql
+var schemaFiles embed.FS
+
+const usage = `e-AmuseLink %s
+
+Usage:
+  e-AmuseLink [--data FOLDER] [--create-database]   run the game service until Ctrl+C
+  e-AmuseLink backup  [--data FOLDER]               write a verified backup into FOLDER/backups
+  e-AmuseLink check   [--data FOLDER]               full integrity check and schema identification
+  e-AmuseLink restore [--data FOLDER] BACKUP.db     replace the database with a backup
+  e-AmuseLink version
+
+The data folder defaults to "data" beside the executable. It holds config.yml, server.db, backups and logs.
+An eamold folder (config.yml and server.db) can be used directly with --data; its database is backed up
+before e-AmuseLink records a schema version in it. backup, check and restore need the server stopped.
+`
+
 func main() {
-	config, err := config.NewConfig("config.yml")
-	if err != nil {
-		panic(err)
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	command := ""
+	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
+		command, args = args[0], args[1:]
 	}
 
-	if config == nil {
-		panic("must provide valid configuration file")
+	fs := flag.NewFlagSet("e-AmuseLink", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, app.BuildVersion()) }
+	dataFlag := fs.String("data", "", "data folder")
+	createFlag := fs.Bool("create-database", false, "create server.db if it is missing")
+	if err := fs.Parse(args); err != nil {
+		return 2
 	}
 
-	if err := createDatabaseIfMissing(config.Database.Driver, config.Database.DataSource); err != nil {
-		panic(err)
+	switch command {
+	case "", "backup", "check", "restore":
+	case "version":
+		fmt.Println("e-AmuseLink", app.BuildVersion())
+		return 0
+	default:
+		fs.Usage()
+		return 2
+	}
+	wantArgs := 0
+	if command == "restore" {
+		wantArgs = 1
+	}
+	if fs.NArg() != wantArgs {
+		fs.Usage()
+		return 2
+	}
+	if *createFlag && command != "" {
+		fmt.Fprintln(os.Stderr, "--create-database applies only when running the server")
+		return 2
 	}
 
-	db, err := sql.Open(config.Database.Driver, config.Database.DataSource)
-	if err != nil {
-		panic(err)
-	}
-
-	manager := services_manager.NewServicesManager(*config)
-
-	manager.RegisterService(core.SERVICE_NAME, core.New(manager, db))
-
-	manager.RegisterService(gf8.SERVICE_NAME, gf8.New(manager, db))
-	manager.RegisterService(gf8puv.SERVICE_NAME, gf8puv.New(manager, db))
-	manager.RegisterService(gf9.SERVICE_NAME, gf9.New(manager, db))
-	manager.RegisterService(gf10.SERVICE_NAME, gf10.New(manager, db, config.EemallShopServer.ServerAddress))
-	manager.RegisterService(gf11.SERVICE_NAME, gf11.New(manager, db, config.EemallShopServer.ServerAddress))
-
-	manager.RegisterService(dm7.SERVICE_NAME, dm7.New(manager, db))
-	manager.RegisterService(dm7puv.SERVICE_NAME, dm7puv.New(manager, db))
-	manager.RegisterService(dm8.SERVICE_NAME, dm8.New(manager, db))
-	manager.RegisterService(dm9.SERVICE_NAME, dm9.New(manager, db, config.EemallShopServer.ServerAddress))
-	manager.RegisterService(dm10.SERVICE_NAME, dm10.New(manager, db, config.EemallShopServer.ServerAddress))
-
-	e := echo.New()
-
-	// A client that stops sending or reading cannot hold a connection open.
-	e.Server.ReadHeaderTimeout = 10 * time.Second
-	e.Server.ReadTimeout = 30 * time.Second
-	e.Server.WriteTimeout = 30 * time.Second
-	e.Server.IdleTimeout = 60 * time.Second
-
-	e.Use(middleware.Logger())
-	e.Use(middleware.Recover())
-
-	e.POST("/", manager.Handler)
-	e.POST("/services", manager.Handler)
-
-	// Expose any configured static paths
-	for _, folder := range config.Static.Folders {
-		if folder.FileList != nil {
-			jsonFile, err := os.Open(*folder.FileList)
-			if err != nil {
-				log.Printf("Could not open file list: %v", err)
-				continue
-			}
-
-			jsonBytes, err := io.ReadAll(jsonFile)
-			if err != nil {
-				panic(err)
-			}
-
-			var staticFileList struct {
-				Files []struct {
-					OverridePath *string `json:"override_path"`
-					FilePath     string  `json:"path"`
-				}
-			}
-
-			if err := json.Unmarshal(jsonBytes, &staticFileList); err != nil {
-				panic(err)
-			}
-
-			for _, file := range staticFileList.Files {
-				// Only files inside the folder's data path are served.
-				if !filepath.IsLocal(file.FilePath) {
-					log.Printf("not exposing static file outside %v: %v\n", folder.DataPath, file.FilePath)
-					continue
-				}
-
-				filePath := file.FilePath
-
-				if file.OverridePath != nil {
-					filePath = *file.OverridePath
-				}
-
-				absPath, err := url.JoinPath(folder.StaticPath, filePath)
-				if err != nil {
-					panic(err)
-				}
-
-				dataPath := path.Join(folder.DataPath, file.FilePath)
-
-				log.Printf("exposing static file: %v -> %v\n", absPath, dataPath)
-				e.File(absPath, dataPath)
-			}
-		} else if config.Static.ExposeFolders {
-			log.Printf("exposing static folder: %v -> %v\n", folder.StaticPath, folder.DataPath)
-			e.Static(folder.StaticPath, folder.DataPath)
+	dataDir := *dataFlag
+	if dataDir == "" {
+		var err error
+		if dataDir, err = datadir.Default(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	// Start server
-	go func() {
-		if err := e.Start(fmt.Sprintf("%s:%d", config.Server.Host, config.Server.Port)); err != nil && err != http.ErrServerClosed {
-			e.Logger.Fatal(fmt.Errorf("shutting down the server: %v", err))
-		}
-	}()
+	schemas, err := database.LoadSchemas(schemaFiles)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "embedded schema:", err)
+		return 1
+	}
 
-	// Wait for interrupt signal to gracefully shutdown the server with a timeout of 10 seconds.
-	<-ctx.Done()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	a, err := app.Open(app.Options{DataDir: dataDir, Schemas: schemas, CreateDatabase: *createFlag, Console: os.Stderr})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+
+	// eamold's services log through the standard and gommon loggers; their output joins the instance's log.
+	defer a.RedirectProcessLogs()()
+
+	ctx := context.Background()
+	code := 0
+	switch command {
+	case "":
+		code = serve(ctx, a)
+	case "backup":
+		path, err := a.Backup(ctx)
+		code = report(err, "backup written: "+path)
+	case "check":
+		code = check(ctx, a)
+	case "restore":
+		kept, err := a.Restore(ctx, fs.Arg(0))
+		done := "restored"
+		if kept != "" {
+			done += "; the replaced database is in " + kept
+		}
+		code = report(err, done)
+	}
+
+	closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := e.Shutdown(ctx); err != nil {
-		e.Logger.Fatal(err)
+	if err := a.Close(closeCtx); err != nil {
+		fmt.Fprintln(os.Stderr, "closing:", err)
+		return 1
 	}
+	return code
+}
+
+func report(err error, success string) int {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println(success)
+	return 0
+}
+
+func check(ctx context.Context, a *app.App) int {
+	r, err := a.Check(ctx)
+	if err != nil {
+		return report(err, "")
+	}
+	if r.Integrity != nil {
+		return report(r.Integrity, "")
+	}
+	c := r.Classification
+	fmt.Printf("integrity: ok\nschema: %s (user_version %d)\n", c.Kind, c.UserVersion)
+	for _, d := range c.Differences {
+		fmt.Println("  " + d)
+	}
+	switch c.Kind {
+	case database.KindCurrent, database.KindLegacyCurrent, database.KindLegacyRelease2024:
+		return 0 // usable; a legacy schema is brought up to date, after a backup, on the next start
+	}
+	return 1
+}
+
+// serve runs the game service until interrupted or until it fails, then stops it, waiting up to 10 seconds for
+// requests in progress.
+func serve(ctx context.Context, a *app.App) int {
+	signals, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := a.Start(ctx); err != nil {
+		return 1
+	}
+
+	code := 0
+	select {
+	case <-signals.Done():
+	case <-a.Ended():
+		// Already logged with its cause; the exit status tells a service manager to act.
+		fmt.Fprintln(os.Stderr, "the game service stopped unexpectedly:", a.Status().LastError)
+		code = 1
+	}
+
+	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := a.Stop(stopCtx); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			fmt.Fprintln(os.Stderr, "requests did not finish within 10 seconds")
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		return 1
+	}
+	return code
 }

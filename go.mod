@@ -1,4 +1,4 @@
-module eamold
+module github.com/StillJC/e-AmuseLink
 
 go 1.22.3
 

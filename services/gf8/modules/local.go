@@ -5,10 +5,10 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/services/gf8/db"
-	"eamold/services/gf8/models"
-	"eamold/utils"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/services/gf8/db"
+	"github.com/StillJC/e-AmuseLink/services/gf8/models"
+	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type moduleLocal struct {

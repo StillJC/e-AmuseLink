@@ -3,15 +3,15 @@ package gf10
 import (
 	"database/sql"
 
-	"eamold/internal/models"
-	"eamold/internal/services_manager"
-	"eamold/services/core"
-	core_modules "eamold/services/core/modules"
-	"eamold/services/gf10/db"
-	"eamold/services/gf10/modules"
-	"eamold/services/gf10/providers"
-	gfdm_constants "eamold/services/gfdm_common/constants"
-	gfdm_common "eamold/services/gfdm_common/modules"
+	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
+	"github.com/StillJC/e-AmuseLink/services/core"
+	core_modules "github.com/StillJC/e-AmuseLink/services/core/modules"
+	"github.com/StillJC/e-AmuseLink/services/gf10/db"
+	"github.com/StillJC/e-AmuseLink/services/gf10/modules"
+	"github.com/StillJC/e-AmuseLink/services/gf10/providers"
+	gfdm_constants "github.com/StillJC/e-AmuseLink/services/gfdm_common/constants"
+	gfdm_common "github.com/StillJC/e-AmuseLink/services/gfdm_common/modules"
 )
 
 const SERVICE_NAME = "D10:*:*:*"

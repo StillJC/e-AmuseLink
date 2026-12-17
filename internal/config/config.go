@@ -1,9 +1,15 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,6 +21,8 @@ type Config struct {
 
 		ServicesUrl string `yaml:"services_host"`
 
+		// Kept so that existing configuration files still load. Request and response payload capture was removed;
+		// see Validate.
 		Logging bool `yaml:"logging"`
 
 		// When set, the keepalive URL given to every game in place of its service's own.
@@ -51,19 +59,164 @@ func (c *Config) MakeUrl(path string) string {
 	return u
 }
 
-func NewConfig(path string) (*Config, error) {
+// The configuration written on first run. It matches the ArcadeDuck emulator's System 573 network unit: the
+// emulated cabinet reaches the service host 192.168.50.1 on its virtual LAN, and ArcadeDuck connects that address to
+// [ArcadeSystem573] NetworkUnitServer, 127.0.0.1:8080 by default.
+const Default = `# e-AmuseLink configuration.
+#
+# The original e-AMUSEMENT protocol has no usable authentication, so the game service listens on this
+# computer only (IPv4 loopback). Other addresses are refused.
+server:
+  host: "127.0.0.1"
+  port: 8080 # ArcadeDuck: [ArcadeSystem573] NetworkUnitServer = 127.0.0.1:8080
+  services_host: "192.168.50.1" # The address the emulated cabinet reaches this server at
+  logging: false # No longer used: request and response payloads are never written to disk
+  # The game's own NETWORK CHECK addresses. ArcadeDuck answers them on its virtual LAN and never sends
+  # traffic to them: the router always, the other two only while this server accepts connections.
+  keepalive: "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"
+
+database:
+  driver: "sqlite"
+  datasource: "server.db" # Inside the data folder
+
+eemall_shopserver:
+  server_addr: "192.168.50.1"
+
+static:
+  expose_folders: false
+`
+
+// Configuration files are small; a larger file is not one.
+const maxConfigBytes = 1 << 20
+
+// Load reads and decodes the configuration file at path. Unknown keys are errors, so that a misspelled key is not
+// silently ignored. Call Validate before use.
+func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 
-	var c Config
-	decoder := yaml.NewDecoder(f)
-	err = decoder.Decode(&c)
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if len(data) > maxConfigBytes {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxConfigBytes)
+	}
+
+	var c Config
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&c); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%s is empty", path)
+		}
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
 	return &c, nil
+}
+
+// Validate checks the configuration before any service is opened. It returns warnings for settings that are
+// accepted but have no effect.
+func (c *Config) Validate() (warnings []string, err error) {
+	var problems []string
+	bad := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+
+	if ip := net.ParseIP(c.Server.Host); ip == nil || ip.To4() == nil || !ip.IsLoopback() {
+		bad("server.host %q: only an IPv4 loopback address such as 127.0.0.1 is allowed; the original game protocol "+
+			"is not safe to offer to other machines", c.Server.Host)
+	}
+	if c.Server.Port < 1 || c.Server.Port > 65535 {
+		bad("server.port %d: must be 1 to 65535", c.Server.Port)
+	}
+	if err := checkHost(c.Server.ServicesUrl, false); err != nil {
+		bad("server.services_host %q: %v", c.Server.ServicesUrl, err)
+	}
+	if len(c.Server.Keepalive) > 512 || hasControl(c.Server.Keepalive) {
+		bad("server.keepalive: must be at most 512 printable characters")
+	}
+	if c.Server.Logging {
+		warnings = append(warnings, "server.logging is set but has no effect: e-AmuseLink never writes request or "+
+			"response payloads, which can contain card numbers, PINs and player data")
+	}
+
+	if c.Database.Driver != "sqlite" {
+		bad("database.driver %q: only \"sqlite\" is supported", c.Database.Driver)
+	}
+	if err := checkDataSource(c.Database.DataSource); err != nil {
+		bad("database.datasource %q: %v", c.Database.DataSource, err)
+	}
+
+	if err := checkHost(c.EemallShopServer.ServerAddress, true); err != nil {
+		bad("eemall_shopserver.server_addr %q: %v", c.EemallShopServer.ServerAddress, err)
+	}
+
+	for i, folder := range c.Static.Folders {
+		if !strings.HasPrefix(folder.StaticPath, "/") || hasControl(folder.StaticPath) {
+			bad("static.folder[%d].path %q: must be a URL path starting with /", i, folder.StaticPath)
+		}
+		if folder.DataPath == "" {
+			bad("static.folder[%d].datapath: required", i)
+		}
+		if folder.FileList != nil && *folder.FileList == "" {
+			bad("static.folder[%d].filelist: empty", i)
+		}
+	}
+
+	if len(problems) > 0 {
+		return warnings, errors.New("invalid configuration:\n  " + strings.Join(problems, "\n  "))
+	}
+	return warnings, nil
+}
+
+// checkHost accepts a host name or address with an optional port, the form games are given in service URLs.
+func checkHost(value string, allowEmpty bool) error {
+	if value == "" {
+		if allowEmpty {
+			return nil
+		}
+		return errors.New("required")
+	}
+	if len(value) > 255 || hasControl(value) || strings.ContainsAny(value, " /\\?#@") {
+		return errors.New("must be a host name or address with an optional :port, without a scheme or path")
+	}
+	host := value
+	if h, port, err := net.SplitHostPort(value); err == nil {
+		host = h
+		if port == "" {
+			return errors.New("empty port")
+		}
+	}
+	if host == "" {
+		return errors.New("empty host")
+	}
+	return nil
+}
+
+// The database is a file inside the data folder, so that the folder's lock covers it and a backup of the folder
+// is complete.
+func checkDataSource(value string) error {
+	switch {
+	case value == "":
+		return errors.New("required")
+	case strings.HasPrefix(value, ":memory:"), strings.HasPrefix(value, "file:"):
+		return errors.New("in-memory databases and SQLite URIs are not supported; name a file inside the data folder")
+	case strings.Contains(value, "?"):
+		return errors.New("connection parameters are not supported; name a file inside the data folder")
+	case !filepath.IsLocal(value):
+		return errors.New("must be a path inside the data folder (relative, without ..)")
+	}
+	return nil
+}
+
+func hasControl(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }

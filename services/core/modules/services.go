@@ -4,9 +4,9 @@ import (
 	"encoding/xml"
 	"fmt"
 
-	internal_models "eamold/internal/models"
-	"eamold/internal/services_manager"
-	"eamold/services/core/models"
+	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
+	"github.com/StillJC/e-AmuseLink/services/core/models"
 )
 
 type ModuleServices struct {

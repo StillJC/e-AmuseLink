@@ -49,6 +49,15 @@ Temporary Items
 
 !config.arcadeduck.yml
 
+# e-AmuseLink project files
+!/LICENSES/*.txt
+!/docs/*.md
+!/THIRD_PARTY_NOTICES.md
+!/e-AmuseLink_logo.png
+!/e-AmuseLink_icon.ico
+!/rsrc_windows_amd64.syso
+!/internal/database/history/*.sql
+
 # !Makefile
 
 # ...even if they are in subdirectories
@@ -68,3 +77,6 @@ output
 temp_schema_main.sql
 temp.db
 distextra
+
+# e-AmuseLink's data folder (configuration, player database, backups, logs) is never part of the source
+/data/

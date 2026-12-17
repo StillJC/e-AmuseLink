@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"eamold/services/gf8puv/db"
-	common "eamold/services/gfdm_common/modules"
+	"github.com/StillJC/e-AmuseLink/services/gf8puv/db"
+	common "github.com/StillJC/e-AmuseLink/services/gfdm_common/modules"
 )
 
 type demoMusicDataProvider struct {
