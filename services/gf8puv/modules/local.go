@@ -373,22 +373,28 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 		}
 	}
 
-	shopInfo, err := m.db.GetShop(context.TODO(), db.GetShopParams{
-		GameType: m.gameType,
-		Name:     request.ShopRank.ShopName,
-		Pref:     int64(request.ShopRank.Pref),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("gameend: GetShop: %v", err)
-	}
+	// A cabinet whose shop name and prefecture are not set sends no shoprank: its shop has no points or rank.
+	shopPoints, shopOrder := 0, 0
+	if request.ShopRank != nil {
+		shopInfo, err := m.db.GetShop(context.TODO(), db.GetShopParams{
+			GameType: m.gameType,
+			Name:     request.ShopRank.ShopName,
+			Pref:     int64(request.ShopRank.Pref),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("gameend: GetShop: %v", err)
+		}
 
-	shopRank, err := m.db.GetShopRank(context.TODO(), db.GetShopRankParams{
-		GameType: m.gameType,
-		Name:     request.ShopRank.ShopName,
-		Pref:     int64(request.ShopRank.Pref),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("gameend: GetShopRank: %v", err)
+		shopRank, err := m.db.GetShopRank(context.TODO(), db.GetShopRankParams{
+			GameType: m.gameType,
+			Name:     request.ShopRank.ShopName,
+			Pref:     int64(request.ShopRank.Pref),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("gameend: GetShopRank: %v", err)
+		}
+
+		shopPoints, shopOrder = int(shopInfo.Points), int(shopRank)
 	}
 
 	return &models.Response_GameData_GameEnd{
@@ -397,8 +403,8 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 
 		Players: players,
 		ShopRank: models.Response_GameData_GameEnd_ShopRank{
-			Point: int(shopInfo.Points),
-			Order: int(shopRank),
+			Point: shopPoints,
+			Order: shopOrder,
 		},
 	}, nil
 }
