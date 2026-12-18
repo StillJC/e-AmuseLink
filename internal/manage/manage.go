@@ -128,6 +128,7 @@ func New(opts Options) (*Server, error) {
 		fragments: fragments,
 		gameplay:  gameplay.New(opts.App),
 	}
+	s.gameplay.Log = s.log.Printf
 	s.operation.Store("")
 	return s, nil
 }

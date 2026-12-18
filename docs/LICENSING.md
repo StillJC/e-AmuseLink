@@ -26,6 +26,11 @@ The policy:
 - Anyone who runs a **modified** e-AmuseLink for others must publish the source of their modified version the same way.
 - Corresponding Source never includes anyone's private data: databases, configuration files, logs, card images, cabinet identities, credentials or keys. Nor does it include game software or game data, which this project does not distribute.
 
+## Song and course catalog
+
+The built-in catalog ([CATALOG.md](CATALOG.md)) lists song titles, course names and the numbers the games use for
+them, as facts that identify the songs. It contains no game software, audio, charts, artwork or other game asset.
+
 ## Trademarks and affiliation
 
 e-AmuseLink is an independent project, not affiliated with, endorsed by, or sponsored by Konami. Game, service and model names are used only to identify the games the server is compatible with.

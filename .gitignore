@@ -60,6 +60,11 @@ Temporary Items
 !/internal/manage/web/*.html
 !/internal/manage/web/static/*.css
 !/internal/manage/web/static/*.js
+!/internal/catalog/catalog.json
+!/services/*/sql/schema.sql
+!/tools/catalog/*.py
+!/tools/catalog/provenance.tsv
+!/tools/catalog/sources.json
 
 # !Makefile
 

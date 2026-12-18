@@ -22,7 +22,6 @@ import (
 
 	"github.com/StillJC/e-AmuseLink/internal/app"
 	"github.com/StillJC/e-AmuseLink/internal/config"
-	"github.com/StillJC/e-AmuseLink/internal/database"
 	"github.com/StillJC/e-AmuseLink/internal/gameplay"
 )
 
@@ -697,9 +696,7 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request, req request) stri
 		} else {
 			c.Text = "Integrity problem: " + res.Integrity.Error()
 		}
-		switch res.Classification.Kind {
-		case database.KindCurrent, database.KindPreviousV1, database.KindLegacyCurrent, database.KindLegacyRelease2024:
-		default:
+		if !res.Classification.Kind.Migratable() {
 			c.OK = false
 			c.Text += " This schema is not one e-AmuseLink can use."
 		}
@@ -899,7 +896,8 @@ func (s *Server) logsJSON(w http.ResponseWriter, r *http.Request) {
 
 type aboutData struct {
 	Version, Repository, Discord, Eamold string
-	Revision, RevisionURL                string // the build's source revision, "" for a build from a modified tree
+	Revision, RevisionURL                string                  // the build's source revision, "" for a build from a modified tree
+	Catalog                              *gameplay.CatalogStatus // nil when the database cannot be read
 }
 
 // buildRevision finds the source revision in a version string such as "1.0.0 (5d923eae763c)". A build from a
@@ -920,6 +918,10 @@ func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request, req request) 
 	d := aboutData{Version: s.app.Status().Version, Repository: repositoryURL, Discord: discordURL, Eamold: eamoldURL}
 	if d.Revision = buildRevision(d.Version); d.Revision != "" {
 		d.RevisionURL = repositoryURL + "/tree/" + d.Revision
+	}
+	// The catalog's state needs the database; the About page is shown without it.
+	if c, err := s.gameplay.Catalog(r.Context()); err == nil {
+		d.Catalog = &c
 	}
 	s.render(w, http.StatusOK, "about", s.signed(req, "About", "about", d))
 }

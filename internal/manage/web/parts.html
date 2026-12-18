@@ -2,12 +2,18 @@
 
 {{define "results"}}{{$f := .Game.Family}}
 <div class="table card"><table class="results">
-  <thead><tr>{{if .Rank}}<th>Rank</th>{{end}}{{if .Player}}<th>Player</th>{{end}}<th>{{$f.SongLabel}}{{if $f.Course}} or course{{end}}</th>{{if $f.MusicNum}}<th>musicnum</th>{{end}}<th>{{$f.ChartLabel}}</th><th class="n">Score</th>{{if $f.Detail}}<th class="n">clear</th><th class="n">combo</th><th class="n">skill</th>{{end}}{{if $f.Perc}}<th class="n">perc</th>{{end}}<th>Stored</th></tr></thead>
+  <thead><tr>{{if .Rank}}<th>Rank</th>{{end}}{{if .Player}}<th>Player</th>{{end}}<th>Song{{if $f.Course}} or course{{end}} <span class="hint inline">{{$f.SongLabel}}</span></th>{{if $f.MusicNum}}<th>musicnum</th>{{end}}<th>{{$f.ChartLabel}}</th><th class="n">Score</th>{{if $f.Detail}}<th class="n">clear</th><th class="n">combo</th><th class="n">skill</th>{{end}}{{if $f.Perc}}<th class="n">perc</th>{{end}}<th>Stored</th></tr></thead>
   <tbody>{{range .Rows}}
     <tr>{{if $.Rank}}<td class="n">{{.Rank}}</td>{{end}}{{if $.Player}}<td>{{template "player" .Player}}</td>{{end}}
-    <td>{{if ne .Course -1}}Course {{.Course}}{{else}}{{.Song}}{{end}}</td>{{if $f.MusicNum}}<td>{{.MusicNum}}</td>{{end}}<td>{{.Chart}}</td>
+    <td>{{template "song" .}}</td>{{if $f.MusicNum}}<td>{{.MusicNum}}</td>{{end}}<td>{{.Chart}}</td>
     <td class="n">{{num .Score}}</td>{{if $f.Detail}}<td class="n">{{.Clear}}</td><td class="n">{{.Combo}}</td><td class="n">{{.Skill}}</td>{{end}}{{if $f.Perc}}<td class="n">{{.Perc}}</td>{{end}}<td>{{template "stamp" .Stored}}</td></tr>{{end}}
   </tbody></table></div>{{end}}
+
+{{define "song"}}{{if .Name.Title}}{{template "title" .Name}} <span class="hint inline">{{if .Name.Course}}course {{.Course}}{{else}}{{.Song}}{{end}}</span>{{else if ne .Course -1}}Course {{.Course}}{{else}}{{.Song}}{{if .Name.Ambiguous}} <span class="hint inline" title="This number stands for different songs on cabinets with different ee'mall update histories">(differs by cabinet)</span>{{end}}{{end}}{{end}}
+
+{{define "catalog"}}{{if .InUse}}Song catalog data version {{.Version}}: {{num .Coverage.Titles}} titles ({{num .Coverage.Shortened}} possibly shortened), {{num .Coverage.Numbers}} song numbers, {{num .Coverage.Courses}} courses. Numbers it does not know are shown alone.{{else}}Song catalog not in use: {{.Problem}}. Songs are shown by number.{{end}}{{end}}
+
+{{define "title"}}{{.Title}}{{if not .Complete}}<span class="hint" title="The game stores at most 15 characters of a title, so this one may be cut short">…</span>{{end}}{{end}}
 
 {{define "stamp"}}{{with stamp .}}<time>{{.}}</time>{{else}}<span class="hint" title="Stored before e-AmuseLink recorded times">—</span>{{end}}{{end}}
 

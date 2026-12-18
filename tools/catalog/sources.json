@@ -1,0 +1,396 @@
+{
+ "discs": [
+  {
+   "disc": "c07jaa02",
+   "set": "pcnfrk7m",
+   "chd_sha1": "96c410745d1fd14059bf11987655ed998a9b79dd",
+   "files": 983,
+   "game_dat_sha256": "e8ccae1d3ae862319ee42916711839550c04623aed7fae4ee278892e01b68ba0",
+   "file_directory": "0x180004",
+   "music_table": {
+    "offset": "0x1c946e",
+    "record_bytes": 92,
+    "code_at": 16,
+    "songs": 108,
+    "titles": "strings after table +283c"
+   },
+   "courses": {
+    "offset": "0x1a0464",
+    "count": 12
+   }
+  },
+  {
+   "disc": "c07jba02",
+   "set": "pcnfrk7m",
+   "chd_sha1": "25e1a3ff7886c409d16e40ca1798b01b11546755",
+   "files": 192
+  },
+  {
+   "disc": "c07jca02",
+   "set": "pcnfrk7m",
+   "chd_sha1": "a81a35360933ab8a7630cf5e8a8c6988714cfa0d",
+   "files": 1015,
+   "game_dat_sha256": "3f9e9c15cd0bef9d6ec995d455d5f4859f53787d93667a32fc3f2feb658ad76e",
+   "file_directory": "0x180004",
+   "music_table": {
+    "offset": "0x1ca10c",
+    "record_bytes": 92,
+    "code_at": 16,
+    "songs": 119,
+    "titles": "strings after table +2c3c"
+   },
+   "courses": {
+    "offset": "0x1a108c",
+    "count": 12
+   }
+  },
+  {
+   "disc": "c07jda02",
+   "set": "pcnfrk7m",
+   "chd_sha1": "7c22ebbda11bdaf85c3441d7a6f3497994cd957f",
+   "files": 209
+  },
+  {
+   "disc": "c08jaa02",
+   "set": "gtrfrk8m",
+   "chd_sha1": "7a1d97f74ec4d643ff7d3981d66b551cbf9e57f0",
+   "files": 857,
+   "game_dat_sha256": "2379a46025b6ba39999ab492332dd6fe30b20921f86c220f2a30dca60a040e0b",
+   "file_directory": "0x180004",
+   "music_table": {
+    "offset": "0x1d342a",
+    "record_bytes": 92,
+    "code_at": 16,
+    "songs": 108,
+    "titles": "strings after table +283c"
+   },
+   "courses": {
+    "offset": "0x1aa460",
+    "count": 12
+   }
+  },
+  {
+   "disc": "c08jba02",
+   "set": "gtrfrk8m",
+   "chd_sha1": "8e352ed8ade581b7c9bb579fc56003ea1831202c",
+   "files": 881,
+   "game_dat_sha256": "8e0a8a583212bfe6648be86b200cc1a40042c95476832f9d7fcd606d59cda3fb",
+   "file_directory": "0x180004",
+   "music_table": {
+    "offset": "0x1d40c8",
+    "record_bytes": 92,
+    "code_at": 16,
+    "songs": 119,
+    "titles": "strings after table +2c3c"
+   },
+   "courses": {
+    "offset": "0x1ab068",
+    "count": 12
+   }
+  },
+  {
+   "disc": "c38jaa02",
+   "set": "pcnfrk8m",
+   "chd_sha1": "9115252e6cc13ff90e73cd1a864e0d99e3c8b5ea",
+   "files": 1015,
+   "game_dat_sha256": "cbd174d2f681e433173ad11b37ba54c0e72c43a25453c841d3ce060c7ca52293",
+   "file_directory": "0x180004",
+   "music_table": {
+    "offset": "0x1b833e",
+    "record_bytes": 80,
+    "code_at": 16,
+    "songs": 123,
+    "titles": "strings after table +2918"
+   },
+   "courses": {
+    "offset": "0x18f264",
+    "count": 15
+   }
+  },
+  {
+   "disc": "c38jba02",
+   "set": "pcnfrk8m",
+   "chd_sha1": "2a31335277929b2231b12ad950ab69e35b37d973",
+   "files": 221
+  },
+  {
+   "disc": "c39jaa02",
+   "set": "gtrfrk9m",
+   "chd_sha1": "fef1202457b6bae2e10be6ecea35369820ffded5",
+   "files": 855,
+   "game_dat_sha256": "f3bd1ea73116e124bc78f608848560929e9cc7abdad88f184e146c5947207602",
+   "file_directory": "0x180004",
+   "music_table": {
+    "offset": "0x1b947e",
+    "record_bytes": 80,
+    "code_at": 16,
+    "songs": 123,
+    "titles": "strings after table +2918"
+   },
+   "courses": {
+    "offset": "0x1903e4",
+    "count": 15
+   }
+  },
+  {
+   "disc": "d09jaa02",
+   "set": "pcnfrk9m",
+   "chd_sha1": "33f3e48ed5a8becd8c4714413e454328d8d5baae",
+   "files": 1573,
+   "game_dat_sha256": "b6e40d2b664f2f1eee5526a0ff8f4d19d9825fa163d473e56df4913cbe22d7d1",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1cd6d0",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d0304",
+    "version": 1,
+    "songs": 159
+   },
+   "hdd_song_files": 120
+  },
+  {
+   "disc": "d09jab01",
+   "set": "pcnfrk9m",
+   "chd_sha1": "f3962f77b96a48bf0195700f4b72bf02d75a7e03",
+   "files": 3,
+   "game_dat_sha256": "197f6f841f3df9551662459111f9dc90d9f4ea6d5b848d3dd859021b5c440aec",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1cd6f0",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d0324",
+    "version": 1,
+    "songs": 159
+   }
+  },
+  {
+   "disc": "d09jba02",
+   "set": "pcnfrk9m",
+   "chd_sha1": "68324d474d89a9ddf5cadc9ab4a8d615b3739879",
+   "files": 293
+  },
+  {
+   "disc": "d09jca02",
+   "set": "pcnfrk9m",
+   "chd_sha1": "4583ce07fca67660f9f1928589f39d3f551206ff",
+   "files": 542,
+   "game_dat_sha256": "b6e40d2b664f2f1eee5526a0ff8f4d19d9825fa163d473e56df4913cbe22d7d1",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1cd6d0",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d0304",
+    "version": 1,
+    "songs": 159
+   },
+   "hdd_song_files": 36
+  },
+  {
+   "disc": "d10jaa02",
+   "set": "gtfrk10m",
+   "chd_sha1": "d4e4460ca3edc1b365af593757557c6cf5b7b3ec",
+   "files": 1299,
+   "game_dat_sha256": "582639fe1e4849b79f530b6bade45ff0e95fec2b74b228585008e34f6053c8d3",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1cd690",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d02c4",
+    "version": 1,
+    "songs": 159
+   },
+   "hdd_song_files": 119
+  },
+  {
+   "disc": "d10jab01",
+   "set": "gtfrk10m",
+   "chd_sha1": "c84858b412f0798a65cf3059c743501f32ad7280",
+   "files": 4,
+   "game_dat_sha256": "0ed8a94758adaa9fe00cb02107ffd4bc2d1867c8ef70d549a7c4d331a77af305",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1cd6b0",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d02e4",
+    "version": 1,
+    "songs": 159
+   }
+  },
+  {
+   "disc": "d10jba02",
+   "set": "gtfrk10m",
+   "chd_sha1": "80893da422268cc1f89688289cdec981c4f9feb2",
+   "files": 399,
+   "game_dat_sha256": "582639fe1e4849b79f530b6bade45ff0e95fec2b74b228585008e34f6053c8d3",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1cd690",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d02c4",
+    "version": 1,
+    "songs": 159
+   },
+   "hdd_song_files": 36
+  },
+  {
+   "disc": "d39jaa02",
+   "set": "gtfrk11m",
+   "chd_sha1": "7a87ee331ba0301bb8724c398e6c77cfb9c172a7",
+   "files": 1307,
+   "game_dat_sha256": "0cea2a73a8c8522e1cd8d5edfc9f5ba7ea7a4822af375138b060dec8649d5b8f",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1ce908",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1d153c",
+    "version": 1,
+    "songs": 219
+   },
+   "courses": {
+    "offset": "0x1a571c",
+    "count": 15
+   },
+   "hdd_song_files": 119
+  },
+  {
+   "disc": "d39jba02",
+   "set": "gtfrk11m",
+   "chd_sha1": "a10225d1dd6cfd22382970099927aeba5e0c03e7",
+   "files": 862,
+   "game_dat_sha256": "7316df6c3b1f5bf9990d92ef6bc271c163f55d81c5c53f8eedf53100380e9b18",
+   "file_directory": "0x198004",
+   "net_id": {
+    "offset": "0x1d153c",
+    "version": 1,
+    "songs": 219
+   },
+   "courses": {
+    "offset": "0x1a571c",
+    "count": 15
+   },
+   "hdd_song_files": 78
+  },
+  {
+   "disc": "d40jaa02",
+   "set": "pcnfrk10m",
+   "chd_sha1": "68b2038f0cd2d461f608945d1e243f2b6979efaa",
+   "files": 1578,
+   "game_dat_sha256": "ef094c343d08ecc569570f91b48c743314ed6cff1b4caacb4a38a6bd4dd22785",
+   "file_directory": "0x198004",
+   "music_table": {
+    "offset": "0x1ca370",
+    "record_bytes": 92,
+    "code_at": 0,
+    "songs": 123,
+    "titles": "record+0x4c (16 bytes)"
+   },
+   "net_id": {
+    "offset": "0x1ccfa4",
+    "version": 1,
+    "songs": 219
+   },
+   "courses": {
+    "offset": "0x1a1144",
+    "count": 15
+   },
+   "hdd_song_files": 120
+  },
+  {
+   "disc": "d40jba02",
+   "set": "pcnfrk10m",
+   "chd_sha1": "0ded9e0a6c77b181e7b6beb1dbdfa17dee4acd90",
+   "files": 377
+  },
+  {
+   "disc": "d40jca02",
+   "set": "pcnfrk10m",
+   "chd_sha1": "f0208a62e2d15773961e89383ae8d4bd2e8f6b47",
+   "files": 1153,
+   "game_dat_sha256": "bb2fb925f481b8a809c569d4073d398aead426c92c235411b146a51ad3f71c77",
+   "file_directory": "0x198004",
+   "net_id": {
+    "offset": "0x1ccfa4",
+    "version": 1,
+    "songs": 219
+   },
+   "courses": {
+    "offset": "0x1a1144",
+    "count": 15
+   },
+   "hdd_song_files": 78
+  }
+ ],
+ "net_id_lists": [
+  {
+   "file": "updates_work/D09/net_id.json",
+   "sha256": "f84d96e0d5fbda9d6ab81a042327a446b92bb4c4e7960a2d45bc5e7e8a2368de",
+   "version": [
+    1,
+    6
+   ],
+   "songs": 177
+  },
+  {
+   "file": "updates_work/D10/net_id.json",
+   "sha256": "83a0cab85dfda7c82a860f138040c268e0676021cd41ab0675c7604cd2939fd1",
+   "version": [
+    1,
+    6
+   ],
+   "songs": 177
+  },
+  {
+   "file": "updates_work/D39/net_id.json",
+   "sha256": "e8080744173b673c669c82bcd52e5ebfbb5ec4d8f2a50b57e73cc21bf20d798b",
+   "version": [
+    2,
+    2
+   ],
+   "songs": 219
+  },
+  {
+   "file": "updates_work/D40/net_id.json",
+   "sha256": "e8080744173b673c669c82bcd52e5ebfbb5ec4d8f2a50b57e73cc21bf20d798b",
+   "version": [
+    2,
+    2
+   ],
+   "songs": 219
+  }
+ ]
+}

@@ -285,6 +285,9 @@ func (a *App) start(ctx context.Context) error {
 			database.CurrentVersion, report.Backup)
 	}
 	a.allowCreate = false // created now, or it existed: a missing file from here on is a problem to report
+	if report.Catalog != "" {
+		a.log.Printf("warning: database %s: %s; songs are shown by number", dbPath, report.Catalog)
+	}
 
 	for _, w := range datadir.PrivacyWarnings(dbPath) {
 		a.log.Printf("warning: %s", w)

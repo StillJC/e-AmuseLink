@@ -24,10 +24,13 @@ type Service struct {
 	src Source
 	ids *ids
 	now func() time.Time
+	// Log, when set, receives controlled messages (no request text): the song catalog not being in use.
+	Log func(format string, args ...any)
 
 	mu      sync.Mutex
 	summary *cached[*Summary]
 	stats   map[string]*cached[*Stats]
+	catalog *catalogNames // song and course names of the last generation read
 	// One whole-table aggregate at a time: a second page asking waits for the first's result instead of
 	// reading the table again beside it.
 	computing sync.Mutex
@@ -89,6 +92,7 @@ type Result struct {
 	Skill    int64
 	Perc     int64
 	Stored   sql.NullInt64 // Unix time the result was stored; not valid for results stored before schema version 2
+	Name     Name          // the song or course, from the catalog
 }
 
 // resultCols selects a family's result fields under fixed names, with constants for fields it does not store.
@@ -304,6 +308,11 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 			if err != nil {
 				return nil, err
 			}
+			nm, err := s.names(ctx, gen)
+			if err != nil {
+				return nil, err
+			}
+			nm.results(g.Family, latest)
 			if len(latest) > 0 {
 				gc.Latest = &latest[0]
 			}
@@ -637,6 +646,12 @@ func (s *Service) Player(ctx context.Context, link string) (*PlayerPage, error) 
 	if err != nil {
 		return nil, err
 	}
+	nm, err := s.names(ctx, gen)
+	if err != nil {
+		return nil, err
+	}
+	nm.results(page.Game.Family, page.Latest)
+	nm.results(page.Game.Family, page.Bests)
 	return page, nil
 }
 
@@ -732,7 +747,7 @@ func (s *Service) Ranking(ctx context.Context, q RankingQuery) (*Ranking, error)
 	g, f := q.Game, q.Game.Family
 	rk := &Ranking{Query: q}
 	offset := (q.Page - 1) * RankingPerPage
-	_, err := s.read(ctx, 0, func(ctx context.Context, c *sql.Conn, gen uint64) error {
+	gen, err := s.read(ctx, 0, func(ctx context.Context, c *sql.Conn, gen uint64) error {
 		var sqlText string
 		args := []any{g.GameType}
 		withWho := false
@@ -804,6 +819,11 @@ func (s *Service) Ranking(ctx context.Context, q RankingQuery) (*Ranking, error)
 		return nil, err
 	}
 	rk.Pages = pages(rk.Total, RankingPerPage)
+	nm, err := s.names(ctx, gen)
+	if err != nil {
+		return nil, err
+	}
+	nm.results(f, rk.Rows)
 	return rk, nil
 }
 
@@ -817,12 +837,15 @@ type Bucket struct {
 
 type Chart struct {
 	Song, Chart, Course, Records int64
+	Name                         Name
 }
 
 type Named struct {
 	Label  string
 	Value  int64
 	Detail string
+	Number int64 // the song number Label shows, for song lists
+	Name   Name  // the song, from the catalog, for song lists
 }
 
 type Stats struct {
@@ -1038,7 +1061,7 @@ func (s *Service) Stats(ctx context.Context, g *Game) (*Stats, error) {
 			}
 			r, err := queryInts(ctx, c, fmt.Sprintf("SELECT musicid, count FROM %s WHERE game_type = ? ORDER BY count DESC, musicid LIMIT %d", f.Favorites, topN), gt)
 			for _, v := range r {
-				st.Favorites = append(st.Favorites, Named{Label: strconv.FormatInt(v[0], 10), Value: v[1]})
+				st.Favorites = append(st.Favorites, Named{Label: strconv.FormatInt(v[0], 10), Value: v[1], Number: v[0]})
 			}
 			return err
 		},
@@ -1096,7 +1119,7 @@ func (s *Service) Stats(ctx context.Context, g *Game) (*Stats, error) {
 		if i == topN {
 			break
 		}
-		st.TopSongs = append(st.TopSongs, Named{Label: strconv.FormatInt(k, 10), Value: perSong[k]})
+		st.TopSongs = append(st.TopSongs, Named{Label: strconv.FormatInt(k, 10), Value: perSong[k], Number: k})
 	}
 	keys := make([]int64, 0, len(perChart))
 	for k := range perChart {
@@ -1108,6 +1131,18 @@ func (s *Service) Stats(ctx context.Context, g *Game) (*Stats, error) {
 	}
 	scale(st.PerChart)
 	scale(st.Clears)
+
+	nm, err := s.names(ctx, gen)
+	if err != nil {
+		return nil, err
+	}
+	nm.charts(f, st.Charts)
+	nm.charts(famGF8, st.NamedCharts)
+	for _, list := range [][]Named{st.TopSongs, st.Favorites} {
+		for i := range list {
+			list[i].Name = nm.name(f, list[i].Number, -1)
+		}
+	}
 
 	s.mu.Lock()
 	s.stats[g.Key] = &cached[*Stats]{gen: gen, at: st.At, data: st}

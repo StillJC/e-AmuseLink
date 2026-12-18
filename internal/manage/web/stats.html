@@ -19,13 +19,13 @@
   {{if .Days}}{{template "bars" .Days}}{{else}}<p class="hint">No result has a time yet.</p>{{end}}</section>
 <div class="grid2">
 <section class="card"><h2>Most-recorded songs</h2><p class="hint">Result records per {{$f.SongLabel}}, all {{$f.ChartLabel}} values together{{if $f.Course}}, courses apart{{end}}.</p>
-  {{if .TopSongs}}<table class="bars">{{range .TopSongs}}<tr><th>{{$f.SongLabel}} {{.Label}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>
+  {{if .TopSongs}}<table class="bars">{{range .TopSongs}}<tr><th>{{if .Name.Title}}{{template "title" .Name}} <span class="hint inline">{{$f.SongLabel}} {{.Label}}</span>{{else}}{{$f.SongLabel}} {{.Label}}{{end}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>
 <section class="card"><h2>Records per {{$f.ChartLabel}}</h2><p class="hint">The stored {{$f.ChartLabel}} values; which difficulty or play style each stands for is not known to e-AmuseLink.</p>{{template "bars" .PerChart}}</section>
 <section class="card"><h2>Score distribution</h2><p class="hint">Result records by score, in ten equal ranges.</p>{{template "bars" .Scores}}</section>
 {{if $f.Detail}}<section class="card"><h2>clear values</h2><p class="hint">Result records by the stored clear value.</p>{{template "bars" .Clears}}</section>{{end}}
 {{if $f.ProfileSkill}}<section class="card"><h2>Profile skill</h2><p class="hint">Profiles by their stored skill total, in ten equal ranges.</p>{{template "bars" .Skills}}</section>{{end}}
 {{if $f.Favorites}}<section class="card"><h2>Favourite counts</h2><p class="hint">The game's favourite counters, the highest first. These count favourite selections, not results.</p>
-  {{if .Favorites}}<table class="bars">{{range .Favorites}}<tr><th>{{$f.SongLabel}} {{.Label}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>{{end}}
+  {{if .Favorites}}<table class="bars">{{range .Favorites}}<tr><th>{{if .Name.Title}}{{template "title" .Name}} <span class="hint inline">{{$f.SongLabel}} {{.Label}}</span>{{else}}{{$f.SongLabel}} {{.Label}}{{end}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>{{end}}
 {{if $f.Shops}}<section class="card"><h2>Shops</h2><p class="hint">{{num .ShopCount}} shop{{if ne .ShopCount 1}}s{{end}} recorded; the ten with the most points, as the games report them.</p>
   {{if .Shops}}<table class="bars">{{range .Shops}}<tr><th>{{.Label}} <span class="hint inline">{{.Detail}}</span></th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>{{end}}
 </div>

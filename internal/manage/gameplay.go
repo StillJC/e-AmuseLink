@@ -118,17 +118,26 @@ type gameRow struct {
 	Count gameplay.GameCount
 }
 
+type gamesData struct {
+	Rows    []gameRow
+	Catalog gameplay.CatalogStatus
+}
+
 func (s *Server) gamesPage(w http.ResponseWriter, r *http.Request, req request) {
 	sum, err := s.gameplay.Summary(r.Context())
 	if err != nil {
 		s.gameplayError(w, req, "Games", "games", "GET /games", err)
 		return
 	}
-	rows := make([]gameRow, len(sum.Games))
+	d := gamesData{Rows: make([]gameRow, len(sum.Games))}
 	for i, gc := range sum.Games {
-		rows[i] = gameRow{Game: gc.Game, Count: gc}
+		d.Rows[i] = gameRow{Game: gc.Game, Count: gc}
 	}
-	s.render(w, http.StatusOK, "games", s.signed(req, "Games", "games", rows))
+	if d.Catalog, err = s.gameplay.Catalog(r.Context()); err != nil {
+		s.gameplayError(w, req, "Games", "games", "GET /games", err)
+		return
+	}
+	s.render(w, http.StatusOK, "games", s.signed(req, "Games", "games", d))
 }
 
 // Players.
@@ -177,23 +186,58 @@ type chartOption struct {
 }
 
 type rankingsData struct {
-	Games   []*gameplay.Game
-	Game    *gameplay.Game
-	Ranking *gameplay.Ranking
-	Charts  []chartOption
-	Capped  bool
-	Empty   bool
-	Pager   pager
+	Games     []*gameplay.Game
+	Game      *gameplay.Game
+	Ranking   *gameplay.Ranking
+	Charts    []chartOption
+	Capped    bool
+	Empty     bool
+	Pager     pager
+	Find      string // the chart search, "" for none
+	Matched   int    // charts the search matched
+	All       int    // charts with results
+	Ambiguous bool   // the chosen chart's number stands for different songs on different cabinets
 }
 
-// chartLabel names a chart key in the game's own terms: no song title or difficulty name is known (see the
-// metadata section of the S3 report), so the stored numbers are shown with their column names.
+// maxFind bounds the chart search, in characters.
+const maxFind = 32
+
+// cleanFind trims and bounds a chart search.
+func cleanFind(v string) string {
+	v = strings.TrimSpace(v)
+	if r := []rune(v); len(r) > maxFind {
+		v = string(r[:maxFind])
+	}
+	return v
+}
+
+// chartMatches reports whether a chart's label (title, numbers and chart value) contains the search, ignoring case.
+func chartMatches(label, find string) bool {
+	return find == "" || strings.Contains(strings.ToLower(label), strings.ToLower(find))
+}
+
+// chartLabel names a chart key: the song or course name from the catalog where it is known, with the stored
+// numbers and their column names. Difficulty names are not known, so the chart value is shown as stored.
 func chartLabel(g *gameplay.Game, c gameplay.Chart) string {
 	f := g.Family
-	if c.Course != -1 {
-		return "Course " + strconv.FormatInt(c.Course, 10) + " · " + f.ChartLabel + " " + strconv.FormatInt(c.Chart, 10)
+	chart := " · " + f.ChartLabel + " " + strconv.FormatInt(c.Chart, 10)
+	title := c.Name.Title
+	if title != "" && !c.Name.Complete {
+		title += "…"
 	}
-	return f.SongLabel + " " + strconv.FormatInt(c.Song, 10) + " · " + f.ChartLabel + " " + strconv.FormatInt(c.Chart, 10)
+	if c.Name.Ambiguous {
+		chart += " · meaning differs between cabinets"
+	}
+	if c.Course != -1 {
+		if title != "" {
+			return title + " (course " + strconv.FormatInt(c.Course, 10) + ")" + chart
+		}
+		return "Course " + strconv.FormatInt(c.Course, 10) + chart
+	}
+	if title != "" {
+		return title + " (" + f.SongLabel + " " + strconv.FormatInt(c.Song, 10) + ")" + chart
+	}
+	return f.SongLabel + " " + strconv.FormatInt(c.Song, 10) + chart
 }
 
 func chartValue(c gameplay.Chart) string {
@@ -238,7 +282,20 @@ func (s *Server) rankingsPage(w http.ResponseWriter, r *http.Request, req reques
 	if q.Mode == gameplay.ModeNamed {
 		charts = st.NamedCharts
 	}
-	data := rankingsData{Games: gameplay.Games, Game: g, Capped: st.ChartsCapped}
+	data := rankingsData{Games: gameplay.Games, Game: g, Capped: st.ChartsCapped, Find: cleanFind(query.Get("find")), All: len(charts)}
+	matching := charts
+	if data.Find != "" {
+		matching = nil
+		for _, c := range charts {
+			if chartMatches(chartLabel(g, c), data.Find) {
+				matching = append(matching, c)
+			}
+		}
+		data.Matched = len(matching)
+		if len(matching) == 0 {
+			matching = charts // nothing matched: the page says so and lists every chart
+		}
+	}
 
 	var picked gameplay.Chart
 	if v := query.Get("chart"); v != "" {
@@ -247,8 +304,8 @@ func (s *Server) rankingsPage(w http.ResponseWriter, r *http.Request, req reques
 			return
 		}
 	} else {
-		// The chart with the most records, a useful first view.
-		for _, c := range charts {
+		// The chart with the most records, of those the search matched: a useful first view.
+		for _, c := range matching {
 			if c.Records > picked.Records {
 				picked = c
 			}
@@ -260,11 +317,23 @@ func (s *Server) rankingsPage(w http.ResponseWriter, r *http.Request, req reques
 		}
 	}
 	listed := false
-	for _, c := range charts {
+	for _, c := range matching {
 		sel := c.Song == picked.Song && c.Chart == picked.Chart && c.Course == picked.Course
 		listed = listed || sel
+		data.Ambiguous = data.Ambiguous || sel && c.Name.Ambiguous
 		data.Charts = append(data.Charts, chartOption{Value: chartValue(c), Selected: sel,
 			Label: chartLabel(g, c) + " (" + strconv.FormatInt(c.Records, 10) + ")"})
+	}
+	if !listed {
+		// The chosen chart is not among those the search matched, or has no records: listed first, as chosen.
+		for _, c := range charts {
+			if c.Song == picked.Song && c.Chart == picked.Chart && c.Course == picked.Course {
+				data.Ambiguous = c.Name.Ambiguous
+				data.Charts = append([]chartOption{{Value: chartValue(c), Selected: true,
+					Label: chartLabel(g, c) + " (" + strconv.FormatInt(c.Records, 10) + ")"}}, data.Charts...)
+				listed = true
+			}
+		}
 	}
 	if !listed {
 		// A chart asked for by address that has no records here: shown as chosen, so the list does not name another.
@@ -281,8 +350,14 @@ func (s *Server) rankingsPage(w http.ResponseWriter, r *http.Request, req reques
 		return
 	}
 	data.Ranking = rk
-	data.Pager = newPager("/rankings", url.Values{"game": {g.Key}, "mode": {rk.Query.Mode}, "metric": {rk.Query.Metric},
-		"chart": {chartValue(picked)}}, rk.Query.Page, rk.Pages)
+	if len(rk.Rows) > 0 && rk.Rows[0].Name.Ambiguous {
+		data.Ambiguous = true
+	}
+	pagerValues := url.Values{"game": {g.Key}, "mode": {rk.Query.Mode}, "metric": {rk.Query.Metric}, "chart": {chartValue(picked)}}
+	if data.Find != "" {
+		pagerValues.Set("find", data.Find)
+	}
+	data.Pager = newPager("/rankings", pagerValues, rk.Query.Page, rk.Pages)
 	s.render(w, http.StatusOK, "rankings", s.signed(req, "Rankings", "rankings", data))
 }
 

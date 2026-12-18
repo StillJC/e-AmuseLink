@@ -185,9 +185,8 @@ func check(ctx context.Context, a *app.App) int {
 	for _, d := range c.Differences {
 		fmt.Println("  " + d)
 	}
-	switch c.Kind {
-	case database.KindCurrent, database.KindPreviousV1, database.KindLegacyCurrent, database.KindLegacyRelease2024:
-		return 0 // usable; a legacy schema is brought up to date, after a backup, on the next start
+	if c.Kind.Migratable() {
+		return 0 // usable; an older schema is brought up to date, after a backup, on the next start
 	}
 	return 1
 }

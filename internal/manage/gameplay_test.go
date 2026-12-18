@@ -116,7 +116,7 @@ func TestGameplayPagesEscapeAndHideIdentities(t *testing.T) {
 				t.Fatalf("%s: a page shows %q", state, secret)
 			}
 		}
-		if !strings.Contains(all, "••••0001") || !strings.Contains(all, "DRUMMER") || !strings.Contains(all, "Course 3") {
+		if !strings.Contains(all, "••••0001") || !strings.Contains(all, "DRUMMER") || !strings.Contains(all, "OTOKO") || !strings.Contains(all, "course 3") {
 			t.Fatalf("%s: expected records missing", state)
 		}
 	}

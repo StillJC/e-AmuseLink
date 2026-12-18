@@ -708,7 +708,7 @@ func TestBackupAndCheck(t *testing.T) {
 	}
 	c.post("/service/stop", nil)
 	page = c.postAndFollow("/database/check", nil)
-	if !strings.Contains(page, "Integrity ok. Schema: current, version 2.") {
+	if !strings.Contains(page, "Integrity ok. Schema: current, version 3.") {
 		t.Fatalf("check:\n%s", page)
 	}
 	// Backups can be made while stopped too.

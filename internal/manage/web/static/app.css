@@ -41,6 +41,7 @@ h2 { font-size: 1.15rem; margin: 1.25rem 0 .6rem; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; margin-bottom: 1.25rem; }
 .narrow { max-width: 42rem; }
 .hint { color: var(--muted); font-size: .9rem; }
+.hint.warning { color: inherit; padding: .55rem .8rem; border-left: 3px solid var(--warn); background: #2a220e; border-radius: 4px; }
 footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1rem; border-top: 1px solid var(--line); }
 
 .flash { padding: .7rem 1rem; border-radius: 8px; border: 1px solid; margin: 0 0 1rem; }

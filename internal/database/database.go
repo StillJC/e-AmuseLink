@@ -19,6 +19,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/StillJC/e-AmuseLink/internal/catalog"
+	"github.com/StillJC/e-AmuseLink/utils"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -116,6 +119,9 @@ type Report struct {
 	Created  bool
 	Migrated bool   // the schema was changed or its version recorded
 	Backup   string // the backup made before changing the database, if any
+	// Catalog is a problem with the song catalog, "" when there is none. The database is usable either way; the
+	// pages show numbers where the catalog cannot be used.
+	Catalog string
 }
 
 // Prepare makes the database at path ready to serve: it creates it when missing and allowCreate is set, locks and
@@ -178,8 +184,11 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 
 	switch c.Kind {
 	case KindCurrent:
+		if report.Catalog, err = maintainCatalog(ctx, db); err != nil {
+			return fail(fmt.Errorf("database %s: %w", path, err))
+		}
 		return h, report, nil
-	case KindPreviousV1, KindLegacyCurrent, KindLegacyRelease2024:
+	case KindPreviousV1, KindPreviousV2, KindLegacyCurrent, KindLegacyRelease2024:
 		// handled below
 	case KindEmpty:
 		return fail(fmt.Errorf("%w: %s exists but has no tables. It was not made by eamold or e-AmuseLink; move it "+
@@ -209,15 +218,21 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 	if c.Kind == KindLegacyRelease2024 {
 		statements = migrationRelease2024
 	}
-	if c.Kind != KindPreviousV1 {
+	if c.Kind != KindPreviousV1 && c.Kind != KindPreviousV2 {
 		// An unversioned eamold database has, after the step above, the version 1 schema.
 		statements = append(statements[:len(statements):len(statements)], "PRAGMA user_version = 1")
 	}
-	statements = append(statements[:len(statements):len(statements)], migrationV2...)
+	if c.Kind != KindPreviousV2 {
+		statements = append(statements[:len(statements):len(statements)], migrationV2...)
+	}
+	statements = append(statements[:len(statements):len(statements)], migrationV3...)
 	if err := apply(ctx, db, statements, schemas); err != nil {
 		return fail(fmt.Errorf("updating %s (unchanged; backup %s): %w", path, backup, err))
 	}
 	report.Migrated = true
+	if report.Catalog, err = maintainCatalog(ctx, db); err != nil {
+		return fail(fmt.Errorf("database %s (schema updated; backup %s): %w", path, backup, err))
+	}
 	return h, report, nil
 }
 
@@ -375,6 +390,119 @@ var migrationV2 = []string{
 	"ALTER TABLE gf11dm10_card_profile_v2 RENAME TO gf11dm10_card_profile",
 }
 
+// migrationV3 is the change from schema version 2 to 3, frozen as it was written (see migrationV2): it adds the
+// empty catalog tables of services/catalog/sql/schema.sql. No existing table or row is touched. The catalog's
+// contents are written afterwards by maintainCatalog, which is not part of the schema change. A variable only so that
+// tests can substitute a faulty migration.
+var migrationV3 = []string{`CREATE TABLE catalog_info (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    data_version INTEGER NOT NULL
+)`, `CREATE TABLE catalog_song (
+    family TEXT NOT NULL,
+    code INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    title_complete INTEGER NOT NULL,
+    PRIMARY KEY (family, code)
+)`, `CREATE TABLE catalog_song_number (
+    family TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    code INTEGER NOT NULL,
+    PRIMARY KEY (family, kind, number)
+)`, `CREATE TABLE catalog_course (
+    family TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (family, number)
+)`, `CREATE TABLE catalog_course_song (
+    family TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    code INTEGER NOT NULL,
+    PRIMARY KEY (family, number, position)
+)`}
+
+// Catalog maintenance. The catalog tables only name songs; nothing in them is needed to store or read a result.
+// So a problem with the catalog never stops a database from being used: it is reported (Report.Catalog) and the
+// pages show numbers. Only errors that mean the database file itself cannot be trusted or written (corruption, I/O,
+// a full disk) stop the start, as they would for any other table.
+
+// Hooks for tests: the built-in data, and the replacement of the tables' contents.
+var (
+	builtinCatalog = catalog.Builtin
+	syncCatalogTx  = catalog.Sync
+)
+
+// storageError reports whether err means the database file or its storage is failing, rather than anything about
+// the catalog: those errors are not the catalog's to absorb. Context cancellation is passed on as well.
+func storageError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var coded interface{ Code() int }
+	if !errors.As(err, &coded) {
+		return false
+	}
+	switch coded.Code() & 0xff {
+	// SQLITE_PERM, NOMEM, READONLY, IOERR, CORRUPT, FULL, CANTOPEN, AUTH, NOTADB: the database cannot be stored to
+	// or trusted, which no catalog fallback can work around.
+	case 3, 7, 8, 10, 11, 13, 14, 23, 26:
+		return true
+	}
+	return false
+}
+
+// errCatalogMismatch rolls back a catalog replacement whose result is not the built-in catalog.
+var errCatalogMismatch = errors.New("the written catalog does not match the built-in one")
+
+// maintainCatalog makes the catalog tables of a current-schema database hold exactly this program's built-in
+// catalog. When their data version and content digest already match, nothing is written. Otherwise their contents
+// are replaced in one transaction, checked again before it commits, and rolled back completely on any failure;
+// only the catalog tables are touched, so no backup is made. It returns a problem to report, or an error only for a
+// storage failure.
+//
+// The transaction runs through utils.InTx, as the game services' writes do, so that a failed COMMIT never leaves an
+// open transaction on a pooled connection: it is rolled back, or the connection is discarded.
+//
+// Problems are fixed texts, never error details; storage errors keep theirs, as for any other table.
+func maintainCatalog(ctx context.Context, db *sql.DB) (problem string, err error) {
+	data, err := builtinCatalog()
+	if err != nil {
+		return "the catalog data built into this e-AmuseLink is invalid", nil
+	}
+	v, digest, err := catalog.Stored(ctx, db)
+	if err != nil {
+		if storageError(err) {
+			return "", fmt.Errorf("reading the song catalog: %w", err)
+		}
+		return "the song catalog could not be read", nil
+	}
+	if v == data.Version && digest == data.Digest() {
+		return "", nil
+	}
+	_, err = utils.InTx(ctx, db, func(tx *sql.Tx) (struct{}, error) {
+		if err := syncCatalogTx(ctx, tx, data); err != nil {
+			return struct{}{}, err
+		}
+		if v, digest, err := catalog.Stored(ctx, tx); err != nil {
+			return struct{}{}, err
+		} else if v != data.Version || digest != data.Digest() {
+			return struct{}{}, errCatalogMismatch
+		}
+		return struct{}{}, nil
+	})
+	switch {
+	case err == nil:
+		return "", nil
+	case storageError(err):
+		return "", fmt.Errorf("replacing the song catalog: %w", err)
+	case errors.Is(err, errCatalogMismatch):
+		return "the song catalog was left unchanged: the written catalog did not match the built-in one", nil
+	default:
+		return "the song catalog could not be replaced and was left unchanged", nil
+	}
+}
+
 // apply runs statements and records CurrentVersion in one transaction, and commits only if the database then has
 // exactly the current schema, checked inside the same transaction. Otherwise nothing is changed.
 func apply(ctx context.Context, db *sql.DB, statements []string, schemas *Schemas) error {
@@ -453,6 +581,8 @@ func Create(path string, schemas *Schemas) (err error) {
 	if err != nil {
 		return fmt.Errorf("creating database %s: %w", path, err)
 	}
+	// The catalog tables are filled by Prepare, which every start runs: a catalog problem must not stop a new
+	// database from being made.
 	err = apply(context.Background(), db, []string{schemas.current}, schemas)
 	if cerr := db.Close(); err == nil {
 		err = cerr
@@ -691,9 +821,7 @@ func Restore(ctx context.Context, src, path, backupsDir string, schemas *Schemas
 	if result.Integrity != nil {
 		return "", fmt.Errorf("%s: %w", src, result.Integrity)
 	}
-	switch result.Classification.Kind {
-	case KindCurrent, KindPreviousV1, KindLegacyCurrent, KindLegacyRelease2024:
-	default:
+	if !result.Classification.Kind.Migratable() {
 		return "", fmt.Errorf("%w: %s has schema %s", ErrUnsupported, src, result.Classification.Kind)
 	}
 

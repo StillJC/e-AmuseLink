@@ -12,7 +12,7 @@
   <thead><tr><th>Game</th><th>Player</th><th>Song · chart</th><th class="n">Score</th><th>Stored</th><th class="n">Last 7 days</th><th class="n">Records</th></tr></thead>
   <tbody>{{range .Games}}{{if .Active}}<tr><td><a href="/stats?game={{.Game.Key}}">{{.Game.Title}}</a></td>
     <td>{{with .Latest}}{{template "player" .Player}}{{else}}<span class="hint">named records only</span>{{end}}</td>
-    <td>{{with .Latest}}{{if ne .Course -1}}Course {{.Course}}{{else}}{{.Song}}{{end}} · {{.Chart}}{{end}}</td>
+    <td>{{with .Latest}}{{template "song" .}} · {{.Chart}}{{end}}</td>
     <td class="n">{{with .Latest}}{{num .Score}}{{end}}</td><td>{{with .Latest}}{{template "stamp" .Stored}}{{end}}</td><td class="n">{{num .Week}}</td><td class="n">{{num .Records}}{{if .Named}} + {{num .Named}} named{{end}}</td></tr>{{end}}{{end}}</tbody>
 </table></div>{{else}}<p class="hint">No game has stored a result yet.</p>{{end}}
 <p class="hint">Counted {{clock .At}}; counts are kept for 30 seconds. <a href="/games">All games</a></p>

@@ -6,6 +6,7 @@
     <dt>License</dt><dd>GNU Affero General Public License, version 3 only (AGPL-3.0-only). <a href="/about/license">Read the license</a></dd>
     <dt>Source</dt><dd><a href="{{.Repository}}" rel="noopener noreferrer" target="_blank">{{.Repository}}</a>{{with .RevisionURL}} · <a href="{{.}}" rel="noopener noreferrer" target="_blank">this build's revision</a>{{end}}</dd>
     <dt>Based on</dt><dd><a href="{{.Eamold}}" rel="noopener noreferrer" target="_blank">eamold</a> by 987123879113, released under The Unlicense.</dd>
+    <dt>Song catalog</dt><dd>{{with .Catalog}}{{template "catalog" .}}{{else}}Not known while the database cannot be read.{{end}}</dd>
     <dt>Third-party software</dt><dd><a href="/about/notices">Notices and licenses</a></dd>
     <dt>Community</dt><dd><a href="{{.Discord}}" rel="noopener noreferrer" target="_blank">ArcadeDuck Discord</a></dd>
   </dl>

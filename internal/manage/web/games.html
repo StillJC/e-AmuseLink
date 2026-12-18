@@ -1,6 +1,7 @@
 {{define "content"}}
 <p class="hint">The ten games e-AmuseLink serves and what their stored records hold. Counts are stored records, not play sessions: one credit can store several results. e-AmuseLink records when it stores each result; the games send no times. Guitar and drum games of a generation share tables but never their records.</p>
-<div class="games">{{range .Data}}{{$c := .Count}}
+<p class="hint">{{template "catalog" .Data.Catalog}}</p>
+<div class="games">{{range .Data.Rows}}{{$c := .Count}}
 <section class="card game">
   <h2>{{.Game.Title}}</h2>
   <dl class="facts">
