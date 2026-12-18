@@ -602,3 +602,96 @@ func TestDatabaseOwnershipAcrossDataFolders(t *testing.T) {
 		}
 	})
 }
+
+// S1.5: a GF8 PUV result whose database write fails is answered with the protocol's failure response, never a
+// success, and leaves nothing behind; the same result sent again once writes work is saved once. Runs against the
+// real server and database file, with a trigger standing in for the failure.
+func TestFailedResultIsNotAnsweredAsSuccess(t *testing.T) {
+	dir, _ := dataDirWithPort(t)
+	a := open(t, dir, true)
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx)
+	const gameEnd = `<?xml version="1.0"?><call model="C08:J:B:A:2004000000" srcid="0140010203040506070B">` +
+		`<gamedata method="gameend"><shoprank point="3" shopname="TEST" pref="13"/>` +
+		`<player no="0" cardid="0123456789abcdef" name="%41" color="0"><condition styles="0" hidden="0" recovery="0"/>` +
+		`<puzzle no="1" flags="0" out="0"/><play time="100" nr="1" mode="1">` +
+		`<stage musicid="750" musicnum="113" seq="1" flags="0" score="1000" clear="0"/></play></player></gamedata></call>`
+	rows := func() (scores, profiles, shops int) {
+		a.db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM gf8dm7puv_scores), (SELECT COUNT(*) FROM gf8dm7puv_card_profile),
+			(SELECT COUNT(*) FROM gf8dm7puv_shops)`).Scan(&scores, &profiles, &shops)
+		return
+	}
+	send := func() (int, string) {
+		resp, err := http.Post("http://"+a.Status().Address+"/", "text/xml", strings.NewReader(gameEnd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	if _, err := a.db.DB.Exec(`CREATE TRIGGER fail_scores BEFORE INSERT ON gf8dm7puv_scores
+		BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	status, body := send()
+	if status != http.StatusInternalServerError || !strings.Contains(body, `fault="-1"`) || strings.Contains(body, "gameend") {
+		t.Errorf("failed result answered %d %s", status, body)
+	}
+	if s, p, sh := rows(); s+p+sh != 0 {
+		t.Errorf("after the failure: %d scores, %d profiles, %d shops; want none", s, p, sh)
+	}
+
+	a.db.DB.Exec(`DROP TRIGGER fail_scores`)
+	if status, body := send(); status != http.StatusOK || !strings.Contains(body, "gameend") {
+		t.Errorf("retry answered %d %s", status, body)
+	}
+	if s, p, sh := rows(); s != 1 || p != 1 || sh != 1 {
+		t.Errorf("after the retry: %d scores, %d profiles, %d shops; want one each", s, p, sh)
+	}
+}
+
+// S1.5: result transactions begin with BEGIN IMMEDIATE, so simultaneous results from several cabinets wait their
+// turn for the write lock instead of failing with SQLITE_BUSY; each is saved once. GF10's gameend reads before it
+// writes, the case where two deferred transactions would each hold the other off.
+func TestSimultaneousResultsAreAllSaved(t *testing.T) {
+	dir, _ := dataDirWithPort(t)
+	a := open(t, dir, true)
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx)
+	const n = 12
+	var wg sync.WaitGroup
+	codes := make([]int, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body := fmt.Sprintf(`<?xml version="1.0"?><call model="D10:J:A:A:2004000000" srcid="0140010203040506070B">`+
+				`<gamedata method="gameend"><id sid="SID%09d" pcbid="0140010203040506070B"/>`+
+				`<shoprank point="1" shopname="TEST" pref="13"/><stagedata mode="1" nr="1"><stage no="1" netid="10"/></stagedata>`+
+				`<player no="0" cardid="" name=""><play nr="1" clear="1"><stage netid="10" seqmode="1" score="1000" clear="1" skill="100"/>`+
+				`</play></player></gamedata></call>`, i)
+			resp, err := http.Post("http://"+a.Status().Address+"/", "text/xml", strings.NewReader(body))
+			if err == nil {
+				codes[i] = resp.StatusCode
+				resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	for i, c := range codes {
+		if c != http.StatusOK {
+			t.Errorf("result %d answered %d", i, c)
+		}
+	}
+	var scores, shops int
+	a.db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM gf10dm9_scores), (SELECT COUNT(*) FROM gf10dm9_shops)`).Scan(&scores, &shops)
+	if scores != n || shops != n {
+		t.Errorf("%d scores, %d shops; want %d each", scores, shops, n)
+	}
+}

@@ -312,6 +312,7 @@ func (m *servicesManager) Handler(c echo.Context) error {
 			Module:   methodCall.Tag,
 			Method:   methodCall.SelectAttrValue("method", ""),
 			Element:  methodCall,
+			Ctx:      c.Request().Context(),
 		}
 
 		resp, err := m.Dispatch(elm)

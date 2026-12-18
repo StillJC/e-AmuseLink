@@ -2,6 +2,7 @@ package modules
 
 import (
 	"context"
+	"database/sql"
 	"encoding/xml"
 	"fmt"
 
@@ -13,14 +14,16 @@ import (
 
 type moduleLocal struct {
 	name     string
+	conn     *sql.DB
 	db       *db.Queries
 	gameType int64
 }
 
-func NewModuleLocal(db *db.Queries, gameType int) *moduleLocal {
+func NewModuleLocal(conn *sql.DB, gameType int) *moduleLocal {
 	return &moduleLocal{
 		name:     "local",
-		db:       db,
+		conn:     conn,
+		db:       db.New(conn),
 		gameType: int64(gameType),
 	}
 }
@@ -33,6 +36,15 @@ func (m *moduleLocal) Url() *string {
 	return nil
 }
 
+// inTx runs a handler whose writes form one result in a single transaction, so that they are saved together or not
+// at all, and the handler's answer is returned only once they are committed. See utils.InTx.
+func (m *moduleLocal) inTx(elm internal_models.MethodXmlElement,
+	handler func(*db.Queries, internal_models.MethodXmlElement) (any, error)) (any, error) {
+	return utils.InTx(elm.Context(), m.conn, func(tx *sql.Tx) (any, error) {
+		return handler(m.db.WithTx(tx), elm)
+	})
+}
+
 func (m *moduleLocal) Dispatch(elm internal_models.MethodXmlElement) (any, error) {
 	switch elm.Module {
 	case "gamedata":
@@ -41,9 +53,9 @@ func (m *moduleLocal) Dispatch(elm internal_models.MethodXmlElement) (any, error
 			case "dataget":
 				return m.gamedata_dataget(elm)
 			case "gameend":
-				return m.gamedata_gameend(elm)
+				return m.inTx(elm, m.gamedata_gameend)
 			case "rankset":
-				return m.gamedata_rankset(elm)
+				return m.inTx(elm, m.gamedata_rankset)
 			}
 		}
 	}
@@ -128,7 +140,9 @@ func (m *moduleLocal) gamedata_dataget(elm internal_models.MethodXmlElement) (an
 	}, nil
 }
 
-func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (any, error) {
+func (m *moduleLocal) gamedata_gameend(q *db.Queries, elm internal_models.MethodXmlElement) (any, error) {
+	ctx := elm.Context()
+
 	var request models.Request_GameData_GameEnd
 
 	if err := utils.UnserializeEtreeElement(elm.Element, &request); err != nil {
@@ -148,10 +162,12 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 		}
 
 		for _, musicid := range musicIds {
-			m.db.UpdateFavoriteCount(context.TODO(), db.UpdateFavoriteCountParams{
+			if err := q.UpdateFavoriteCount(ctx, db.UpdateFavoriteCountParams{
 				GameType: m.gameType,
 				Musicid:  musicid,
-			})
+			}); err != nil {
+				return nil, fmt.Errorf("gameend: UpdateFavoriteCount: %w", err)
+			}
 		}
 	}
 
@@ -174,18 +190,20 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 			}
 
 			for i := range len(musicIds) {
-				m.db.AddScore(context.TODO(), db.AddScoreParams{
+				if err := q.AddScore(ctx, db.AddScoreParams{
 					GameType: m.gameType,
 					Musicid:  musicIds[i],
 					Seq:      seqs[i],
 					Score:    scores[i],
-				})
+				}); err != nil {
+					return nil, fmt.Errorf("gameend: AddScore: %w", err)
+				}
 			}
 		}
 
 		// This has to be done after all of the player data has been saved so the counts are accurate
 		// TODO: Does this really not take seq into account?
-		stageRanks, err := m.db.GetTotalRankedScoreCounts(context.TODO(), db.GetTotalRankedScoreCountsParams{
+		stageRanks, err := q.GetTotalRankedScoreCounts(ctx, db.GetTotalRankedScoreCountsParams{
 			GameType: m.gameType,
 			Musicids: musicIds,
 		})
@@ -218,7 +236,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 			order := make([]int64, len(musicIds))
 
 			for i := range musicIds {
-				scoreRank, err := m.db.GetScoreRank(context.TODO(), db.GetScoreRankParams{
+				scoreRank, err := q.GetScoreRank(ctx, db.GetScoreRankParams{
 					GameType: m.gameType,
 					Musicid:  musicIds[i],
 					Seq:      seqs[i],
@@ -239,18 +257,22 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 	}
 
 	if request.ShopRank != nil {
-		m.db.UpdateShopPoints(context.TODO(), db.UpdateShopPointsParams{
+		if err := q.UpdateShopPoints(ctx, db.UpdateShopPointsParams{
 			GameType: m.gameType,
 			Pref:     int64(request.ShopRank.Pref),
 			Name:     request.ShopRank.ShopName,
 			Points:   int64(request.ShopRank.Point),
-		})
+		}); err != nil {
+			return nil, fmt.Errorf("gameend: UpdateShopPoints: %w", err)
+		}
 	}
 
 	return r, nil
 }
 
-func (m *moduleLocal) gamedata_rankset(elm internal_models.MethodXmlElement) (any, error) {
+func (m *moduleLocal) gamedata_rankset(q *db.Queries, elm internal_models.MethodXmlElement) (any, error) {
+	ctx := elm.Context()
+
 	var request models.Request_GameData_RankSet
 
 	if err := utils.UnserializeEtreeElement(elm.Element, &request); err != nil {
@@ -280,7 +302,7 @@ func (m *moduleLocal) gamedata_rankset(elm internal_models.MethodXmlElement) (an
 		}
 
 		for i := range len(seqs) {
-			err := m.db.AddRankedScore(context.TODO(), db.AddRankedScoreParams{
+			err := q.AddRankedScore(ctx, db.AddRankedScoreParams{
 				GameType: m.gameType,
 				Musicid:  musicIds[i],
 				Seq:      seqs[i],

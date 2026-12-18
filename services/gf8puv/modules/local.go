@@ -14,14 +14,16 @@ import (
 
 type moduleLocal struct {
 	name     string
+	conn     *sql.DB
 	db       *db.Queries
 	gameType int64
 }
 
-func NewModuleLocal(db *db.Queries, gameType int) *moduleLocal {
+func NewModuleLocal(conn *sql.DB, gameType int) *moduleLocal {
 	return &moduleLocal{
 		name:     "local",
-		db:       db,
+		conn:     conn,
+		db:       db.New(conn),
 		gameType: int64(gameType),
 	}
 }
@@ -34,6 +36,15 @@ func (m *moduleLocal) Url() *string {
 	return nil
 }
 
+// inTx runs a handler whose writes form one result in a single transaction, so that they are saved together or not
+// at all, and the handler's answer is returned only once they are committed. See utils.InTx.
+func (m *moduleLocal) inTx(elm internal_models.MethodXmlElement,
+	handler func(*db.Queries, internal_models.MethodXmlElement) (any, error)) (any, error) {
+	return utils.InTx(elm.Context(), m.conn, func(tx *sql.Tx) (any, error) {
+		return handler(m.db.WithTx(tx), elm)
+	})
+}
+
 func (m *moduleLocal) Dispatch(elm internal_models.MethodXmlElement) (any, error) {
 	switch elm.Module {
 	case "gamedata":
@@ -44,7 +55,7 @@ func (m *moduleLocal) Dispatch(elm internal_models.MethodXmlElement) (any, error
 			case "gametop":
 				return m.gamedata_gametop(elm)
 			case "gameend":
-				return m.gamedata_gameend(elm)
+				return m.inTx(elm, m.gamedata_gameend)
 			}
 		}
 	}
@@ -210,7 +221,9 @@ func (m *moduleLocal) gamedata_gametop(elm internal_models.MethodXmlElement) (an
 	}, nil
 }
 
-func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (any, error) {
+func (m *moduleLocal) gamedata_gameend(q *db.Queries, elm internal_models.MethodXmlElement) (any, error) {
+	ctx := elm.Context()
+
 	var request models.Request_GameData_GameEnd
 
 	if err := utils.UnserializeEtreeElement(elm.Element, &request); err != nil {
@@ -219,34 +232,40 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 
 	if request.Favorite != nil {
 		for _, music := range request.Favorite.Music {
-			m.db.UpdateFavoriteCount(context.TODO(), db.UpdateFavoriteCountParams{
+			if err := q.UpdateFavoriteCount(ctx, db.UpdateFavoriteCountParams{
 				GameType: m.gameType,
 				Musicid:  int64(music.Id),
-			})
+			}); err != nil {
+				return nil, fmt.Errorf("gameend: UpdateFavoriteCount: %w", err)
+			}
 		}
 	}
 
 	if request.ShopRank != nil {
-		m.db.AddMachineToShop(context.TODO(), db.AddMachineToShopParams{
+		if err := q.AddMachineToShop(ctx, db.AddMachineToShopParams{
 			GameType: m.gameType,
 			Pcbid:    elm.SourceId,
 			Pref:     int64(request.ShopRank.Pref),
 			Name:     request.ShopRank.ShopName,
-		})
+		}); err != nil {
+			return nil, fmt.Errorf("gameend: AddMachineToShop: %w", err)
+		}
 
-		m.db.UpdateShopPoints(context.TODO(), db.UpdateShopPointsParams{
+		if err := q.UpdateShopPoints(ctx, db.UpdateShopPointsParams{
 			GameType: m.gameType,
 			Pref:     int64(request.ShopRank.Pref),
 			Name:     request.ShopRank.ShopName,
 			Points:   int64(request.ShopRank.Point),
-		})
+		}); err != nil {
+			return nil, fmt.Errorf("gameend: UpdateShopPoints: %w", err)
+		}
 	}
 
 	prevSkillByPlayer := make(map[int]int, len(request.Players))
 
 	for _, player := range request.Players {
 		if player.CardId != "" {
-			skillPoints, err := m.db.GetSkillPointsByCardId(context.TODO(), db.GetSkillPointsByCardIdParams{
+			skillPoints, err := q.GetSkillPointsByCardId(ctx, db.GetSkillPointsByCardIdParams{
 				GameType: m.gameType,
 				Cardid:   player.CardId,
 			})
@@ -257,7 +276,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 			prevSkillByPlayer[player.Number] = int(skillPoints)
 
 			// Create new card profile if one doesn't exist for the provided card ID, or just update the values
-			err = m.db.UpdateCardProfile(context.TODO(), db.UpdateCardProfileParams{
+			err = q.UpdateCardProfile(ctx, db.UpdateCardProfileParams{
 				GameType: m.gameType,
 				Cardid:   player.CardId,
 				Name:     player.Name,
@@ -270,7 +289,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 				return nil, fmt.Errorf("gameend: UpdateCardProfile: %v", err)
 			}
 
-			err = m.db.UpdatePuzzleProgress(context.TODO(), db.UpdatePuzzleProgressParams{
+			err = q.UpdatePuzzleProgress(ctx, db.UpdatePuzzleProgressParams{
 				GameType: m.gameType,
 				Cardid:   player.CardId,
 				Number:   int64(player.Puzzle.Number),
@@ -283,7 +302,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 		}
 
 		for _, stage := range player.Play.Stages {
-			err := m.db.AddScore(context.TODO(), db.AddScoreParams{
+			err := q.AddScore(ctx, db.AddScoreParams{
 				GameType: m.gameType,
 				Cardid:   player.CardId,
 				Musicid:  int64(stage.MusicId),
@@ -308,7 +327,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 	for i, player := range request.Players {
 		stages := make([]models.Response_GameData_GameEnd_Player_Stage, len(player.Play.Stages))
 		for i, stage := range player.Play.Stages {
-			order, err := m.db.GetScoreRank(context.TODO(), db.GetScoreRankParams{
+			order, err := q.GetScoreRank(ctx, db.GetScoreRankParams{
 				GameType: m.gameType,
 				Musicid:  int64(stage.MusicId),
 				Seq:      int64(stage.Seq),
@@ -318,7 +337,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 				return nil, fmt.Errorf("gameend: GetScoreRank: %v", err)
 			}
 
-			all, err := m.db.GetTotalPlayedCount(context.TODO(), db.GetTotalPlayedCountParams{
+			all, err := q.GetTotalPlayedCount(ctx, db.GetTotalPlayedCountParams{
 				GameType: m.gameType,
 				Musicid:  int64(stage.MusicId),
 				Seq:      int64(stage.Seq),
@@ -329,7 +348,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 
 			best := 1
 			if player.CardId != "" {
-				best_, err := m.db.IsBestScore(context.TODO(), db.IsBestScoreParams{
+				best_, err := q.IsBestScore(ctx, db.IsBestScoreParams{
 					GameType: m.gameType,
 					Cardid:   player.CardId,
 					Musicid:  int64(stage.MusicId),
@@ -359,7 +378,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 		}
 
 		if player.CardId != "" {
-			skillPoints, err := m.db.GetSkillPointsByCardId(context.TODO(), db.GetSkillPointsByCardIdParams{
+			skillPoints, err := q.GetSkillPointsByCardId(ctx, db.GetSkillPointsByCardIdParams{
 				GameType: m.gameType,
 				Cardid:   player.CardId,
 			})
@@ -376,7 +395,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 	// A cabinet whose shop name and prefecture are not set sends no shoprank: its shop has no points or rank.
 	shopPoints, shopOrder := 0, 0
 	if request.ShopRank != nil {
-		shopInfo, err := m.db.GetShop(context.TODO(), db.GetShopParams{
+		shopInfo, err := q.GetShop(ctx, db.GetShopParams{
 			GameType: m.gameType,
 			Name:     request.ShopRank.ShopName,
 			Pref:     int64(request.ShopRank.Pref),
@@ -385,7 +404,7 @@ func (m *moduleLocal) gamedata_gameend(elm internal_models.MethodXmlElement) (an
 			return nil, fmt.Errorf("gameend: GetShop: %v", err)
 		}
 
-		shopRank, err := m.db.GetShopRank(context.TODO(), db.GetShopRankParams{
+		shopRank, err := q.GetShopRank(ctx, db.GetShopRankParams{
 			GameType: m.gameType,
 			Name:     request.ShopRank.ShopName,
 			Pref:     int64(request.ShopRank.Pref),

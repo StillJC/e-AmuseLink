@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/xml"
 	"strings"
 
@@ -43,4 +44,16 @@ type MethodXmlElement struct {
 	Method   string
 
 	Element *etree.Element
+
+	// The context of the HTTP request the call came in; nil in tests that make calls directly. See Context.
+	Ctx context.Context
+}
+
+// Context is the context of the request the call came in, or context.Background() if it has none. Work done for the
+// call, such as a database transaction, ends when it is canceled.
+func (e MethodXmlElement) Context() context.Context {
+	if e.Ctx == nil {
+		return context.Background()
+	}
+	return e.Ctx
 }

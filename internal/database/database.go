@@ -48,7 +48,14 @@ func dataSource(path, mode string) (string, error) {
 		p = "/" + p // C:/x becomes file:///C:/x, which SQLite reads as a Windows drive path
 	}
 	u := url.URL{Scheme: "file", Path: p}
-	return u.String() + "?mode=" + mode + "&_pragma=busy_timeout(" + strconv.Itoa(busyTimeoutMs) + ")", nil
+	source := u.String() + "?mode=" + mode + "&_pragma=busy_timeout(" + strconv.Itoa(busyTimeoutMs) + ")"
+	if mode != "ro" {
+		// Transactions take the write lock when they begin (BEGIN IMMEDIATE), waiting up to the busy timeout for
+		// another writer. Two deferred transactions that both read before writing could otherwise each hold the
+		// other off until one fails with SQLITE_BUSY.
+		source += "&_txlock=immediate"
+	}
+	return source, nil
 }
 
 func openFile(path, mode string) (*sql.DB, error) {

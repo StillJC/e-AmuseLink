@@ -53,7 +53,7 @@ func New(manager services_manager.ServicesManager, conn *sql.DB) services_manage
 			),
 			"binary": gfdm_common.NewModuleBinary(),
 
-			"local": modules.NewModuleLocal(db, GAME_TYPE),
+			"local": modules.NewModuleLocal(conn, GAME_TYPE),
 
 			"keepalive": core_modules.NewModuleConstant("keepalive", "pa=127.0.0.1&ga=127.0.0.1&ping=ping://127.0.0.1&ntp=ntp://162.159.200.123"),
 		},
