@@ -88,6 +88,7 @@ type Result struct {
 	Combo    int64
 	Skill    int64
 	Perc     int64
+	Stored   sql.NullInt64 // Unix time the result was stored; not valid for results stored before schema version 2
 }
 
 // resultCols selects a family's result fields under fixed names, with constants for fields it does not store.
@@ -109,11 +110,12 @@ func (f *Family) resultCols(a string) string {
 		c(f.Detail, "combo", "0") + " AS r_combo",
 		c(f.Detail, "skill", "0") + " AS r_skill",
 		c(f.Perc, "perc", "0") + " AS r_perc",
+		a + ".created_at AS r_at",
 	}, ", ")
 }
 
 func (r *Result) dest(id *int64) []any {
-	return []any{id, &r.Song, &r.MusicNum, &r.Chart, &r.Course, &r.Score, &r.Clear, &r.Combo, &r.Skill, &r.Perc}
+	return []any{id, &r.Song, &r.MusicNum, &r.Chart, &r.Course, &r.Score, &r.Clear, &r.Combo, &r.Skill, &r.Perc, &r.Stored}
 }
 
 // who is the player part of a result query: the result's identity and its profile, if any.
@@ -199,6 +201,9 @@ type GameCount struct {
 	Named    int64 // named ranking records (GF8/DM7)
 	Profiles int64
 	Latest   *Result // the latest recorded result, by record order
+	Day      int64   // results (named records included) stored in the last 24 hours
+	Week     int64   // in the last 7 days
+	Untimed  int64   // stored before times were recorded (schema version 1 and eamold)
 }
 
 func (c GameCount) Active() bool { return c.Records+c.Named > 0 }
@@ -207,9 +212,17 @@ type Summary struct {
 	Games         []GameCount
 	TotalRecords  int64
 	TotalProfiles int64
+	TotalDay      int64
+	TotalWeek     int64
+	TotalUntimed  int64
 	ActiveGames   int
 	At            time.Time
 }
+
+// timeCounts counts rows stored since day and since week, up to now, and rows with no time. Its arguments are day,
+// now, week, now. A time after now (a clock set back since the row was stored) is not counted as recent.
+const timeCounts = "IFNULL(SUM(created_at >= ? AND created_at <= ?), 0), IFNULL(SUM(created_at >= ? AND created_at <= ?), 0), " +
+	"IFNULL(SUM(created_at IS NULL), 0)"
 
 // Summary counts each game's records and profiles and finds its latest result. Kept for cacheTTL.
 func (s *Service) Summary(ctx context.Context) (*Summary, error) {
@@ -232,7 +245,8 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 
 	sum = &Summary{At: s.now()}
 	counts := map[*Family]map[int64][]int64{}
-	named := map[int64]int64{}
+	named := map[int64][]int64{}
+	day, week, now := sum.At.Add(-24*time.Hour).Unix(), sum.At.Add(-7*24*time.Hour).Unix(), sum.At.Unix()
 	profiles := map[*Family]map[int64]int64{}
 	for _, f := range []*Family{famGF8, famGF8PUV, famGF9, famGF10, famGF11} {
 		guest := "0"
@@ -240,7 +254,8 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 			guest = fmt.Sprintf("SUM(%s = %s)", f.Ident, f.Guest)
 		}
 		if _, err := s.read(ctx, gen, func(ctx context.Context, c *sql.Conn, _ uint64) error {
-			rows, err := queryInts(ctx, c, fmt.Sprintf("SELECT game_type, COUNT(*), %s FROM %s GROUP BY game_type", guest, f.Scores))
+			rows, err := queryInts(ctx, c, fmt.Sprintf("SELECT game_type, COUNT(*), %s, %s FROM %s GROUP BY game_type",
+				guest, timeCounts, f.Scores), day, now, week, now)
 			if err != nil {
 				return err
 			}
@@ -249,12 +264,13 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 				counts[f][r[0]] = r[1:]
 			}
 			if f.Named != "" {
-				rows, err := queryInts(ctx, c, fmt.Sprintf("SELECT game_type, COUNT(*) FROM %s GROUP BY game_type", f.Named))
+				rows, err := queryInts(ctx, c, fmt.Sprintf("SELECT game_type, COUNT(*), %s FROM %s GROUP BY game_type",
+					timeCounts, f.Named), day, now, week, now)
 				if err != nil {
 					return err
 				}
 				for _, r := range rows {
-					named[r[0]] = r[1]
+					named[r[0]] = r[1:]
 				}
 			}
 			if f.Profiles != "" {
@@ -276,10 +292,11 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 	for _, g := range Games {
 		gc := GameCount{Game: g}
 		if v := counts[g.Family][g.GameType]; v != nil {
-			gc.Records, gc.Guests = v[0], v[1]
+			gc.Records, gc.Guests, gc.Day, gc.Week, gc.Untimed = v[0], v[1], v[2], v[3], v[4]
 		}
-		if g.Family.Named != "" {
-			gc.Named = named[g.GameType]
+		if v := named[g.GameType]; g.Family.Named != "" && v != nil {
+			gc.Named = v[0]
+			gc.Day, gc.Week, gc.Untimed = gc.Day+v[1], gc.Week+v[2], gc.Untimed+v[3]
 		}
 		gc.Profiles = profiles[g.Family][g.GameType]
 		if gc.Records > 0 {
@@ -293,6 +310,9 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 		}
 		sum.TotalRecords += gc.Records + gc.Named
 		sum.TotalProfiles += gc.Profiles
+		sum.TotalDay += gc.Day
+		sum.TotalWeek += gc.Week
+		sum.TotalUntimed += gc.Untimed
 		if gc.Active() {
 			sum.ActiveGames++
 		}
@@ -306,7 +326,7 @@ func (s *Service) Summary(ctx context.Context) (*Summary, error) {
 }
 
 // latest returns the game's latest recorded results, newest first, optionally for one profile (rowid). Record order
-// is the order results were stored in; no time is stored with them.
+// is the order results were stored in; results stored before schema version 2 have no time.
 func (s *Service) latest(ctx context.Context, gen uint64, g *Game, rowid int64, n int) ([]Result, error) {
 	f := g.Family
 	var out []Result
@@ -357,6 +377,7 @@ func (s *Service) latest(ctx context.Context, gen uint64, g *Game, rowid int64, 
 type PlayerRow struct {
 	Player  Player
 	Skill   int64
+	Changed sql.NullInt64 // when a game last changed the profile
 	Expired bool
 	Results int64
 }
@@ -430,7 +451,7 @@ func (s *Service) Players(ctx context.Context, g *Game, search string, page int)
 			return err
 		}
 		l.Pages = pages(l.Total, PlayersPerPage)
-		rows, err := c.QueryContext(ctx, fmt.Sprintf("SELECT p.rowid, p.%s, p.cardid, p.name, %s, p.expired FROM %s AS p "+
+		rows, err := c.QueryContext(ctx, fmt.Sprintf("SELECT p.rowid, p.%s, p.cardid, p.name, %s, p.expired, p.updated_at FROM %s AS p "+
 			"WHERE %s ORDER BY p.name, p.rowid LIMIT ? OFFSET ?", f.Ident, skill, f.Profiles, where),
 			append(args, PlayersPerPage, (l.Page-1)*PlayersPerPage)...)
 		if err != nil {
@@ -443,7 +464,7 @@ func (s *Service) Players(ctx context.Context, g *Game, search string, page int)
 			var w who
 			var expired int64
 			var row PlayerRow
-			if err := rows.Scan(&w.rowid, &w.ident, &w.card, &w.name, &row.Skill, &expired); err != nil {
+			if err := rows.Scan(&w.rowid, &w.ident, &w.card, &w.name, &row.Skill, &expired, &row.Changed); err != nil {
 				return err
 			}
 			row.Player = s.player(gen, g, w)
@@ -497,7 +518,9 @@ type PlayerPage struct {
 	SkillStored bool // false: computed as the game does, from results (GF8/DM7 Power-Up)
 	Expired     bool
 	Recovery    int64
-	PuzzleNo    int64 // GF11/DM10: the current puzzle
+	Created     sql.NullInt64 // when the profile was made, from schema version 2 on
+	Changed     sql.NullInt64 // when a game last changed it
+	PuzzleNo    int64         // GF11/DM10: the current puzzle
 	Results     int64
 	Latest      []Result
 	Bests       []Result
@@ -532,9 +555,9 @@ func (s *Service) Player(ctx context.Context, link string) (*PlayerPage, error) 
 		var w who
 		var expired int64
 		p := &PlayerPage{Game: g, SkillStored: f.ProfileSkill}
-		err := c.QueryRowContext(ctx, fmt.Sprintf("SELECT rowid, %s, cardid, name, %s, expired, recovery, %s FROM %s "+
+		err := c.QueryRowContext(ctx, fmt.Sprintf("SELECT rowid, %s, cardid, name, %s, expired, recovery, %s, created_at, updated_at FROM %s "+
 			"WHERE rowid = ? AND game_type = ?", f.Ident, skill, puzzleNo, f.Profiles), ref.rowid, g.GameType).
-			Scan(&w.rowid, &w.ident, &w.card, &w.name, &p.Skill, &expired, &p.Recovery, &p.PuzzleNo)
+			Scan(&w.rowid, &w.ident, &w.card, &w.name, &p.Skill, &expired, &p.Recovery, &p.PuzzleNo, &p.Created, &p.Changed)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && s.ids.check(ref.game, identString(w.ident)) != ref.check {
 			return ErrStaleLink
 		}
@@ -716,7 +739,7 @@ func (s *Service) Ranking(ctx context.Context, q RankingQuery) (*Ranking, error)
 		switch q.Mode {
 		case ModeNamed:
 			sqlText = fmt.Sprintf("SELECT RANK() OVER (ORDER BY score DESC), COUNT(*) OVER (), id, musicid, 0, seq, -1, score, "+
-				"0, 0, 0, 0, name FROM %s WHERE game_type = ? AND musicid = ? AND seq = ? ORDER BY score DESC, id ASC LIMIT ? OFFSET ?", f.Named)
+				"0, 0, 0, 0, created_at, name FROM %s WHERE game_type = ? AND musicid = ? AND seq = ? ORDER BY score DESC, id ASC LIMIT ? OFFSET ?", f.Named)
 			args = append(args, q.Song, q.Chart)
 		case ModeAnonymous:
 			sqlText = fmt.Sprintf("SELECT RANK() OVER (ORDER BY s.score DESC), COUNT(*) OVER (), %s FROM %s AS s "+
@@ -822,7 +845,29 @@ type Stats struct {
 	Favorites    []Named
 	Shops        []Named
 	ShopCount    int64
+	Timed        int64    // results (named records included) stored with a time
+	Days         []Bucket // results stored on each of the last 14 days, local time, oldest first
 	At           time.Time
+}
+
+// statsDays is how many days Stats counts results for.
+const statsDays = 14
+
+// dayStarts returns the first instants of the n local calendar days ending with now's day, and of the day after:
+// n+1 instants in now's location. A day lasts from its start to the next day's, 23 or 25 hours across a daylight
+// saving change. Where a change skips midnight itself, time.Date may resolve the missing 00:00 to an hour before it,
+// still on the previous day; the day then starts an hour later, at the change.
+func dayStarts(now time.Time, n int) []time.Time {
+	y, m, d := now.Date()
+	out := make([]time.Time, n+1)
+	for i := range out {
+		t := time.Date(y, m, d-(n-1)+i, 0, 0, 0, 0, now.Location())
+		if _, _, td := t.Date(); td != time.Date(y, m, d-(n-1)+i, 12, 0, 0, 0, now.Location()).Day() {
+			t = t.Add(time.Hour)
+		}
+		out[i] = t
+	}
+	return out
 }
 
 // Stats computes a game's statistics, one aggregate per read so that none keeps the database for long. Kept for
@@ -934,6 +979,58 @@ func (s *Service) Stats(ctx context.Context, g *Game) (*Stats, error) {
 				st.Skills, err = histogram(ctx, c, fmt.Sprintf("skill FROM %s WHERE game_type = ?", f.Profiles), r[0][2], gt)
 			}
 			return err
+		},
+		func(ctx context.Context, c *sql.Conn) error {
+			// Local calendar days, each from its own local midnight to the next: 23 or 25 hours long across a
+			// daylight saving change. Only times up to now count.
+			starts := dayStarts(st.At, statsDays)
+			from, now := starts[0].Unix(), st.At.Unix()
+			var day strings.Builder
+			var bounds []any
+			day.WriteString("CASE")
+			for i := 1; i < statsDays; i++ {
+				fmt.Fprintf(&day, " WHEN created_at < ? THEN %d", i-1)
+				bounds = append(bounds, starts[i].Unix())
+			}
+			fmt.Fprintf(&day, " ELSE %d END", statsDays-1)
+			byDay := map[int64]int64{}
+			for _, table := range []string{f.Scores, f.Named} {
+				if table == "" {
+					continue
+				}
+				r, err := queryInts(ctx, c, fmt.Sprintf("SELECT COUNT(created_at), IFNULL(SUM(created_at >= ? AND created_at <= ?), 0) FROM %s WHERE game_type = ?", table),
+					from, now, gt)
+				if err != nil {
+					return err
+				}
+				st.Timed += r[0][0]
+				if r[0][1] == 0 {
+					continue
+				}
+				r, err = queryInts(ctx, c, fmt.Sprintf("SELECT %s, COUNT(*) FROM %s WHERE game_type = ? AND created_at >= ? AND created_at <= ? GROUP BY 1",
+					day.String(), table), append(bounds[:len(bounds):len(bounds)], gt, from, now)...)
+				if err != nil {
+					return err
+				}
+				for _, v := range r {
+					byDay[v[0]] += v[1]
+				}
+			}
+			if st.Timed == 0 {
+				return nil
+			}
+			var most int64
+			for i := range statsDays {
+				n := byDay[int64(i)]
+				most = max(most, n)
+				st.Days = append(st.Days, Bucket{Label: starts[i].Format("Mon 01-02"), Count: n})
+			}
+			for i := range st.Days {
+				if most > 0 {
+					st.Days[i].Pct = int(st.Days[i].Count * 100 / most)
+				}
+			}
+			return nil
 		},
 		func(ctx context.Context, c *sql.Conn) error {
 			if f.Favorites == "" {

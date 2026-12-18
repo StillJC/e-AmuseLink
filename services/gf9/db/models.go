@@ -4,15 +4,21 @@
 
 package db
 
+import (
+	"database/sql"
+)
+
 type Gf9dm8CardProfile struct {
-	GameType int64
-	Cardid   string
-	Name     string
-	Recovery int64
-	Styles   int64
-	Hidden   int64
-	Skill    int64
-	Expired  int64
+	GameType  int64
+	Cardid    string
+	Name      string
+	Recovery  int64
+	Styles    int64
+	Hidden    int64
+	Skill     int64
+	Expired   int64
+	CreatedAt sql.NullInt64
+	UpdatedAt sql.NullInt64
 }
 
 type Gf9dm8Demomusic struct {
@@ -42,18 +48,19 @@ type Gf9dm8Puzzle struct {
 }
 
 type Gf9dm8Score struct {
-	ID       int64
-	Cardid   string
-	GameType int64
-	MusicNum int64
-	SeqMode  int64
-	Score    int64
-	Flags    int64
-	Clear    int64
-	Skill    int64
-	Combo    int64
-	Encore   int64
-	Extra    int64
+	ID        int64
+	Cardid    string
+	GameType  int64
+	MusicNum  int64
+	SeqMode   int64
+	Score     int64
+	Flags     int64
+	Clear     int64
+	Skill     int64
+	Combo     int64
+	Encore    int64
+	Extra     int64
+	CreatedAt sql.NullInt64
 }
 
 type Gf9dm8Shop struct {

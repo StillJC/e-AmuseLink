@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ func (c *Config) MakeUrl(path string) string {
 const Default = `# e-AmuseLink configuration.
 #
 # The original e-AMUSEMENT protocol has no usable authentication, so the game service listens on this
-# computer only (IPv4 loopback). Other addresses are refused.
+# computer only: an IPv4 loopback address, 127.0.0.1 to 127.255.255.254. Other addresses are refused.
 server:
   host: "127.0.0.1"
   port: 8080 # ArcadeDuck: [ArcadeSystem573] NetworkUnitServer = 127.0.0.1:8080
@@ -164,9 +165,8 @@ func (c *Config) Validate() (warnings []string, err error) {
 	var problems []string
 	bad := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	if ip := net.ParseIP(c.Server.Host); ip == nil || ip.To4() == nil || !ip.IsLoopback() {
-		bad("server.host %q: only an IPv4 loopback address such as 127.0.0.1 is allowed; the original game protocol "+
-			"is not safe to offer to other machines", c.Server.Host)
+	if err := CheckServerHost(c.Server.Host); err != nil {
+		bad("server.host %q: %v", c.Server.Host, err)
 	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		bad("server.port %d: must be 1 to 65535", c.Server.Port)
@@ -220,6 +220,23 @@ func (c *Config) Validate() (warnings []string, err error) {
 		return warnings, errors.New("invalid configuration:\n  " + strings.Join(problems, "\n  "))
 	}
 	return warnings, nil
+}
+
+// CheckServerHost accepts the addresses the game service may listen on: an IPv4 loopback address (127.0.0.0/8) in
+// its usual dotted form, other than the range's network and broadcast addresses. The original game protocol has no
+// usable authentication, so nothing else is accepted until the game service can be offered securely. Whether an
+// address other than 127.0.0.1 can be used depends on the system: Windows and Linux answer on the whole range, while
+// macOS has only 127.0.0.1 unless more are added to lo0. The game service then reports that it cannot listen.
+func CheckServerHost(host string) error {
+	a, err := netip.ParseAddr(host)
+	if err != nil || !a.Is4() || !a.IsLoopback() || a.String() != host {
+		return errors.New("only an IPv4 loopback address from 127.0.0.1 to 127.255.255.254, such as 127.0.0.1, is " +
+			"allowed; the original game protocol is not safe to offer to other machines")
+	}
+	if b := a.As4(); b == [4]byte{127, 0, 0, 0} || b == [4]byte{127, 255, 255, 255} {
+		return errors.New("127.0.0.0 and 127.255.255.255 are not host addresses; use one such as 127.0.0.1")
+	}
+	return nil
 }
 
 // checkHost accepts a host name or address with an optional port, the form games are given in service URLs.

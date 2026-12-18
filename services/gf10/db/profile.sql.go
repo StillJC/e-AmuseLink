@@ -7,12 +7,13 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 const createCardProfile = `-- name: CreateCardProfile :one
-INSERT INTO gf10dm9_card_profile (game_type, cardid, name, pass, type, update_flag, recovery)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-RETURNING game_type, cardid, name, pass, type, update_flag, recovery, skill, expired
+INSERT INTO gf10dm9_card_profile (game_type, cardid, name, pass, type, update_flag, recovery, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), CAST(strftime('%s', 'now') AS INTEGER))
+RETURNING game_type, cardid, name, pass, type, update_flag, recovery, skill, expired, created_at, updated_at
 `
 
 type CreateCardProfileParams struct {
@@ -46,12 +47,14 @@ func (q *Queries) CreateCardProfile(ctx context.Context, arg CreateCardProfilePa
 		&i.Recovery,
 		&i.Skill,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getProfileByCardId = `-- name: GetProfileByCardId :one
-SELECT game_type, cardid, name, pass, type, update_flag, recovery, skill, expired
+SELECT game_type, cardid, name, pass, type, update_flag, recovery, skill, expired, created_at, updated_at
 FROM gf10dm9_card_profile
 WHERE cardid = ?
 AND game_type = ?
@@ -75,6 +78,8 @@ func (q *Queries) GetProfileByCardId(ctx context.Context, arg GetProfileByCardId
 		&i.Recovery,
 		&i.Skill,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -107,7 +112,7 @@ func (q *Queries) GetPuzzleByNumber(ctx context.Context, arg GetPuzzleByNumberPa
 }
 
 const getRecentPuzzle = `-- name: GetRecentPuzzle :one
-SELECT gp.game_type, gp.cardid, puzzle_no, flags, hidden, gcp.game_type, gcp.cardid, name, pass, type, update_flag, recovery, skill, expired
+SELECT gp.game_type, gp.cardid, puzzle_no, flags, hidden, gcp.game_type, gcp.cardid, name, pass, type, update_flag, recovery, skill, expired, created_at, updated_at
 FROM gf10dm9_puzzle AS gp
 INNER JOIN gf10dm9_card_profile AS gcp ON (gp.cardid = gcp.cardid)
 WHERE gp.cardid = ?
@@ -135,6 +140,8 @@ type GetRecentPuzzleRow struct {
 	Recovery   int64
 	Skill      int64
 	Expired    int64
+	CreatedAt  sql.NullInt64
+	UpdatedAt  sql.NullInt64
 }
 
 func (q *Queries) GetRecentPuzzle(ctx context.Context, arg GetRecentPuzzleParams) (GetRecentPuzzleRow, error) {
@@ -155,13 +162,15 @@ func (q *Queries) GetRecentPuzzle(ctx context.Context, arg GetRecentPuzzleParams
 		&i.Recovery,
 		&i.Skill,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const updateRecoveryCount = `-- name: UpdateRecoveryCount :exec
 UPDATE gf10dm9_card_profile
-SET recovery = ?
+SET recovery = ?, updated_at = CAST(strftime('%s', 'now') AS INTEGER)
 WHERE cardid = ?
 AND game_type = ?
 `

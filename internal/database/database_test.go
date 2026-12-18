@@ -144,7 +144,7 @@ func TestMissingDatabaseIsNotCreated(t *testing.T) {
 func TestLegacyCurrentIsVersionedAfterBackup(t *testing.T) {
 	s := testSchemas(t)
 	_, path, backups := setup(t)
-	makeDB(t, path, s.current, profileRow, scoreRow)
+	makeDB(t, path, s.v1SQL, profileRow, scoreRow)
 
 	h, report, err := Prepare(ctx, path, backups, s, false)
 	if err != nil {
@@ -234,21 +234,21 @@ func TestRefusedDatabasesAreUnchanged(t *testing.T) {
 		words string
 	}{
 		{"initial eamold schema", func(t *testing.T, p string) { makeDB(t, p, historySQL(t, baselineInitial), scoreRow) }, ErrUnsupported, "b8366f2"},
-		{"newer version", func(t *testing.T, p string) { makeDB(t, p, s.current, "PRAGMA user_version = 2") }, ErrUnsupported, "newer"},
-		{"foreign version", func(t *testing.T, p string) { makeDB(t, p, s.current, "PRAGMA user_version = 77") }, ErrUnsupported, "77"},
-		{"extra table", func(t *testing.T, p string) { makeDB(t, p, s.current, "CREATE TABLE mine (x)") }, ErrUnsupported, "unexpected table mine"},
+		{"newer version", func(t *testing.T, p string) { makeDB(t, p, s.current, "PRAGMA user_version = 3") }, ErrUnsupported, "newer"},
+		{"foreign version", func(t *testing.T, p string) { makeDB(t, p, s.v1SQL, "PRAGMA user_version = 77") }, ErrUnsupported, "77"},
+		{"extra table", func(t *testing.T, p string) { makeDB(t, p, s.v1SQL, "CREATE TABLE mine (x)") }, ErrUnsupported, "unexpected table mine"},
 		{"missing column", func(t *testing.T, p string) {
-			makeDB(t, p, s.current, "ALTER TABLE gf9dm8_scores DROP COLUMN extra")
+			makeDB(t, p, s.v1SQL, "ALTER TABLE gf9dm8_scores DROP COLUMN extra")
 		}, ErrUnsupported, "gf9dm8_scores columns differ"},
 		{"versioned but altered", func(t *testing.T, p string) {
-			makeDB(t, p, s.current, "PRAGMA user_version = 1", "DROP TABLE gf8dm7_messages")
+			makeDB(t, p, s.v1SQL, "PRAGMA user_version = 1", "DROP TABLE gf8dm7_messages")
 		}, ErrUnsupported, "missing table gf8dm7_messages"},
 		{"no tables", func(t *testing.T, p string) { os.WriteFile(p, nil, 0o600) }, ErrUnsupported, "no tables"},
 		{"not a database", func(t *testing.T, p string) {
 			os.WriteFile(p, []byte(strings.Repeat("not a database ", 400)), 0o600)
 		}, ErrCorrupt, ""},
 		{"damaged page", func(t *testing.T, p string) {
-			makeDB(t, p, s.current, scoreRow)
+			makeDB(t, p, s.v1SQL, scoreRow)
 			b, _ := os.ReadFile(p)
 			for i := 4096 * 2; i < 4096*3 && i < len(b); i++ {
 				b[i] = 0xA5
@@ -286,7 +286,7 @@ func TestRefusedDatabasesAreUnchanged(t *testing.T) {
 func TestRecognitionIgnoresFormatting(t *testing.T) {
 	s := testSchemas(t)
 	_, path, _ := setup(t)
-	variant := strings.Replace(strings.ReplaceAll(s.current, "\r\n", "\n"), `CREATE TABLE gf8dm7puv_card_profile (
+	variant := strings.Replace(strings.ReplaceAll(s.v1SQL, "\r\n", "\n"), `CREATE TABLE gf8dm7puv_card_profile (
     game_type INTEGER NOT NULL,
     cardid TEXT NOT NULL UNIQUE,`, "CREATE TABLE `gf8dm7puv_card_profile` (\n `game_type` integer NOT NULL, `cardid` text NOT NULL,", 1)
 	if !strings.Contains(variant, "`gf8dm7puv_card_profile`") {
@@ -400,7 +400,7 @@ func TestRestoreRefusals(t *testing.T) {
 		}},
 		{"journal beside it", func(t *testing.T, dir string) string {
 			p := filepath.Join(dir, "hot.db")
-			makeDB(t, p, s.current)
+			makeDB(t, p, s.v1SQL)
 			os.WriteFile(p+"-journal", []byte("x"), 0o600)
 			return p
 		}},
@@ -426,7 +426,7 @@ func TestRestoreIntoEmptySlot(t *testing.T) {
 	s := testSchemas(t)
 	dir, path, backups := setup(t)
 	src := filepath.Join(dir, "legacy.db")
-	makeDB(t, src, s.current, scoreRow)
+	makeDB(t, src, s.v1SQL, scoreRow)
 
 	kept, err := Restore(ctx, src, path, backups, s)
 	if err != nil {

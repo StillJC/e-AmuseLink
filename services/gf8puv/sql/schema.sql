@@ -1,6 +1,6 @@
 CREATE TABLE gf8dm7puv_card_profile (
     game_type INTEGER NOT NULL,
-    cardid TEXT NOT NULL UNIQUE,
+    cardid TEXT NOT NULL,
 
     name TEXT NOT NULL,
     color INTEGER NOT NULL,
@@ -8,13 +8,15 @@ CREATE TABLE gf8dm7puv_card_profile (
     styles INTEGER NOT NULL,
     hidden INTEGER NOT NULL,
     expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
 
     PRIMARY KEY(game_type, cardid)
 );
 
 CREATE TABLE gf8dm7puv_puzzles (
     game_type INTEGER NOT NULL,
-    cardid TEXT NOT NULL UNIQUE,
+    cardid TEXT NOT NULL,
 
     number INTEGER NOT NULL,
     flags INTEGER NOT NULL,
@@ -65,7 +67,8 @@ CREATE TABLE gf8dm7puv_scores (
     skill INTEGER NOT NULL,
     combo INTEGER NOT NULL,
     encore INTEGER NOT NULL DEFAULT 0,
-    extra INTEGER NOT NULL DEFAULT 0
+    extra INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER -- Unix time (UTC) the result was stored; NULL for results stored before schema version 2
 );
 
 CREATE TABLE gf8dm7puv_messages (

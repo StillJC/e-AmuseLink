@@ -1,8 +1,8 @@
 -- name: AddScore :exec
 INSERT INTO gf9dm8_scores
-(game_type, cardid, music_num, seq_mode, flags, encore, extra, score, clear, skill, combo)
+(game_type, cardid, music_num, seq_mode, flags, encore, extra, score, clear, skill, combo, created_at)
 VALUES
-(?,?,?,?,?,?,?,?,?,?,?);
+(?,?,?,?,?,?,?,?,?,?,?,CAST(strftime('%s', 'now') AS INTEGER));
 
 -- name: GetSkillScoresByCardId :many
 SELECT music_num
@@ -49,8 +49,9 @@ FROM (
     GROUP BY gs.music_num
     ORDER BY gs.skill DESC
     LIMIT 30
-) as t)
-WHERE gf9dm8_card_profile.cardid = ?1;
+) as t), updated_at = CAST(strftime('%s', 'now') AS INTEGER)
+WHERE gf9dm8_card_profile.cardid = ?1
+AND gf9dm8_card_profile.game_type = ?2;
 
 -- name: GetSongTotalPlayCount :one
 SELECT COUNT(*)

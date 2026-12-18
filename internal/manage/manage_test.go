@@ -617,7 +617,7 @@ func TestConfigurationPage(t *testing.T) {
 		t.Fatalf("no digest:\n%s", page)
 	}
 	form := func(edits ...string) url.Values {
-		v := url.Values{"digest": {digest[1]}, "port": {fmt.Sprint(e.gamePort)}, "services_host": {"192.168.50.1"},
+		v := url.Values{"digest": {digest[1]}, "host": {"127.0.0.1"}, "port": {fmt.Sprint(e.gamePort)}, "services_host": {"192.168.50.1"},
 			"keepalive": {"pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"}, "shop_server": {"192.168.50.1"},
 			"management_port": {e.s.port}}
 		for i := 0; i+1 < len(edits); i += 2 {
@@ -629,7 +629,8 @@ func TestConfigurationPage(t *testing.T) {
 	// Invalid values: shown again with the reason, nothing written.
 	for _, bad := range [][]string{
 		{"port", "70000"}, {"port", "x"}, {"management_port", fmt.Sprint(e.gamePort)}, {"services_host", ""},
-		{"services_host", "http://example/"}, {"keepalive", "a\x01b"},
+		{"services_host", "http://example/"}, {"keepalive", "a\x01b"}, {"host", ""}, {"host", "0.0.0.0"},
+		{"host", "192.168.1.10"}, {"host", "::1"}, {"host", "::ffff:127.0.0.1"}, {"host", "127.0.0.0"}, {"host", "localhost"},
 	} {
 		resp, body := c.post("/config", form(bad...))
 		if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Nothing was saved") {
@@ -659,6 +660,27 @@ func TestConfigurationPage(t *testing.T) {
 		t.Fatalf("restarted on %s", a)
 	}
 
+	// Another loopback address, where the system answers on it (Windows and Linux; not macOS without an lo0 alias).
+	if ln, err := net.Listen("tcp4", "127.0.0.2:0"); err == nil {
+		ln.Close()
+		_, page := c.get("/config")
+		digest = regexp.MustCompile(`name="digest" value="([0-9a-f]{64})"`).FindStringSubmatch(page)
+		page = c.postAndFollow("/config", form("host", "127.0.0.2", "port", fmt.Sprint(newPort)))
+		if !strings.Contains(page, "Saved server.host.") {
+			t.Fatalf("save host:\n%s", page)
+		}
+		if now, _ := os.ReadFile(path); !bytes.Equal(now, bytes.Replace(after, []byte(`host: "127.0.0.1"`), []byte(`host: "127.0.0.2"`), 1)) {
+			t.Fatalf("config.yml:\n%s", now)
+		}
+		c.post("/service/restart", nil)
+		if a := e.a.Status().Address; a != fmt.Sprintf("127.0.0.2:%d", newPort) {
+			t.Fatalf("restarted on %s", a)
+		}
+		after, _ = os.ReadFile(path)
+	} else {
+		t.Logf("127.0.0.2 not available here: %v", err)
+	}
+
 	// The page was loaded before the file changed: nothing is saved over the change.
 	os.WriteFile(path, append(after, []byte("# edited by hand\n")...), 0o600)
 	resp, body := c.post("/config", form("port", fmt.Sprint(e.gamePort)))
@@ -686,7 +708,7 @@ func TestBackupAndCheck(t *testing.T) {
 	}
 	c.post("/service/stop", nil)
 	page = c.postAndFollow("/database/check", nil)
-	if !strings.Contains(page, "Integrity ok. Schema: current, version 1.") {
+	if !strings.Contains(page, "Integrity ok. Schema: current, version 2.") {
 		t.Fatalf("check:\n%s", page)
 	}
 	// Backups can be made while stopped too.
@@ -902,9 +924,16 @@ func TestEmbeddedAssets(t *testing.T) {
 		}
 	}
 	_, about := c.get("/about")
-	for _, want := range []string{"AGPL-3.0-only", "eamold", "987123879113", repositoryURL, discordURL, "/about/notices"} {
+	for _, want := range []string{"<dt>Version</dt>", "<dt>License</dt>", "AGPL-3.0-only", "/about/license", "<dt>Source</dt>",
+		">" + repositoryURL + "<", "<dt>Based on</dt>", "eamold", "987123879113", "<dt>Third-party software</dt>", "/about/notices",
+		"<dt>Community</dt>", discordURL, "not affiliated with or endorsed by Konami"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("About lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"Corresponding Source", "If you run a modified", "<dt>Project</dt>"} {
+		if strings.Contains(about, gone) {
+			t.Errorf("About still has %q", gone)
 		}
 	}
 	if _, notices := c.get("/about/notices"); !strings.Contains(notices, "notices text") {
@@ -1120,7 +1149,7 @@ func TestInvalidFormKeepsItsDigest(t *testing.T) {
 	_, page := c.get("/config")
 	loaded := digestOf(page)
 	cfg, _ := e.a.Config()
-	form := url.Values{"digest": {loaded}, "port": {"not a number"}, "services_host": {cfg.Settings.ServicesHost},
+	form := url.Values{"digest": {loaded}, "host": {cfg.Settings.Host}, "port": {"not a number"}, "services_host": {cfg.Settings.ServicesHost},
 		"keepalive": {cfg.Settings.Keepalive}, "shop_server": {cfg.Settings.ShopServer},
 		"management_port": {fmt.Sprint(cfg.Settings.ManagementPort)}}
 
@@ -1305,5 +1334,22 @@ func TestNoCredentialWithoutRandomNumbers(t *testing.T) {
 	}()
 	if logs := strings.Join(e.a.RecentLogs(), "\n"); strings.Contains(logs, code) {
 		t.Fatal("access code logged")
+	}
+}
+
+// The About page links the exact source revision of a build from a clean tree, and none for a modified tree.
+func TestBuildRevision(t *testing.T) {
+	for version, want := range map[string]string{
+		"1.0.0 (5d923eae763c)":          "5d923eae763c",
+		"dev (5d923eae763c+modified)":   "",
+		"dev":                           "",
+		"s1-review (e38a)":              "e38a",
+		"dev (not a revision)":          "",
+		"dev ()":                        "",
+		"dev (5d923eae763c) extra text": "",
+	} {
+		if got := buildRevision(version); got != want {
+			t.Errorf("%q: %q, want %q", version, got, want)
+		}
 	}
 }

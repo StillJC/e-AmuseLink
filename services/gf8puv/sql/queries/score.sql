@@ -1,8 +1,8 @@
 -- name: AddScore :exec
 INSERT INTO gf8dm7puv_scores
-(game_type, cardid, musicid, musicnum, seq, flags, encore, extra, score, clear, skill, combo)
+(game_type, cardid, musicid, musicnum, seq, flags, encore, extra, score, clear, skill, combo, created_at)
 VALUES
-(?,?,?,?,?,?,?,?,?,?,?,?);
+(?,?,?,?,?,?,?,?,?,?,?,?,CAST(strftime('%s', 'now') AS INTEGER));
 
 -- name: GetTotalPlayedCount :one
 SELECT COUNT(*) AS count

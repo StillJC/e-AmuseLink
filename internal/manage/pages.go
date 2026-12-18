@@ -3,6 +3,7 @@ package manage
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,8 @@ var templateFuncs = template.FuncMap{
 	"duration": duration,
 	"size":     size,
 	"num":      num,
+	"stamp":    stamp,
+	"add":      func(a, b int64) int64 { return a + b },
 	"results": func(g *gameplay.Game, rows []gameplay.Result, rank, player bool) resultsView {
 		return resultsView{Game: g, Rows: rows, Rank: rank, Player: player}
 	},
@@ -53,6 +56,14 @@ type resultsView struct {
 	Game         *gameplay.Game
 	Rows         []gameplay.Result
 	Rank, Player bool
+}
+
+// stamp writes a stored Unix time in this computer's time zone, or "" for a row stored before times were recorded.
+func stamp(t sql.NullInt64) string {
+	if !t.Valid {
+		return ""
+	}
+	return time.Unix(t.Int64, 0).Format("2006-01-02 15:04")
 }
 
 // num writes a count, int or int64, with thousands separators.
@@ -462,7 +473,7 @@ func (s *Server) shutdownApp(w http.ResponseWriter, r *http.Request, req request
 // Configuration.
 
 type configForm struct {
-	Port, ServicesHost, Keepalive, ShopServer, ManagementPort string
+	Host, Port, ServicesHost, Keepalive, ShopServer, ManagementPort string
 }
 
 type configData struct {
@@ -477,6 +488,7 @@ type configData struct {
 
 func formOf(c config.Settings) configForm {
 	return configForm{
+		Host:           c.Host,
 		Port:           strconv.Itoa(c.Port),
 		ServicesHost:   c.ServicesHost,
 		Keepalive:      c.Keepalive,
@@ -512,6 +524,7 @@ func (s *Server) configPage(w http.ResponseWriter, r *http.Request, req request)
 func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, req request) string {
 	id := req.session
 	f := configForm{
+		Host:           strings.TrimSpace(r.PostForm.Get("host")),
 		Port:           strings.TrimSpace(r.PostForm.Get("port")),
 		ServicesHost:   strings.TrimSpace(r.PostForm.Get("services_host")),
 		Keepalive:      strings.TrimSpace(r.PostForm.Get("keepalive")),
@@ -527,6 +540,7 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, req request)
 		return n
 	}
 	settings := config.Settings{
+		Host:           f.Host,
 		Port:           number("Game service port", f.Port),
 		ServicesHost:   f.ServicesHost,
 		Keepalive:      f.Keepalive,
@@ -684,7 +698,7 @@ func (s *Server) check(w http.ResponseWriter, r *http.Request, req request) stri
 			c.Text = "Integrity problem: " + res.Integrity.Error()
 		}
 		switch res.Classification.Kind {
-		case database.KindCurrent, database.KindLegacyCurrent, database.KindLegacyRelease2024:
+		case database.KindCurrent, database.KindPreviousV1, database.KindLegacyCurrent, database.KindLegacyRelease2024:
 		default:
 			c.OK = false
 			c.Text += " This schema is not one e-AmuseLink can use."
@@ -884,20 +898,30 @@ func (s *Server) logsJSON(w http.ResponseWriter, r *http.Request) {
 // About.
 
 type aboutData struct {
-	Version, Repository, Discord, Eamold, Source string
+	Version, Repository, Discord, Eamold string
+	Revision, RevisionURL                string // the build's source revision, "" for a build from a modified tree
+}
+
+// buildRevision finds the source revision in a version string such as "1.0.0 (5d923eae763c)". A build from a
+// modified tree ("…+modified") or without a revision has none that can be linked.
+func buildRevision(version string) string {
+	i := strings.LastIndex(version, "(")
+	if i < 0 || !strings.HasSuffix(version, ")") {
+		return ""
+	}
+	rev := version[i+1 : len(version)-1]
+	if rev == "" || strings.HasSuffix(rev, "+modified") || strings.Trim(rev, "0123456789abcdef") != "" {
+		return ""
+	}
+	return rev
 }
 
 func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request, req request) {
-	v := s.app.Status().Version
-	source := repositoryURL
-	if i := strings.Index(v, "("); i >= 0 {
-		rev := strings.TrimSuffix(v[i+1:], ")")
-		if !strings.HasSuffix(rev, "+modified") {
-			source = repositoryURL + "/tree/" + rev
-		}
+	d := aboutData{Version: s.app.Status().Version, Repository: repositoryURL, Discord: discordURL, Eamold: eamoldURL}
+	if d.Revision = buildRevision(d.Version); d.Revision != "" {
+		d.RevisionURL = repositoryURL + "/tree/" + d.Revision
 	}
-	s.render(w, http.StatusOK, "about", s.signed(req, "About", "about", aboutData{
-		Version: v, Repository: repositoryURL, Discord: discordURL, Eamold: eamoldURL, Source: source}))
+	s.render(w, http.StatusOK, "about", s.signed(req, "About", "about", d))
 }
 
 func (s *Server) textPage(text func() string) func(http.ResponseWriter, *http.Request, request) {

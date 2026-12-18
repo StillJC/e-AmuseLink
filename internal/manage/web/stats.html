@@ -4,7 +4,7 @@
   <select id="game" name="game">{{range $.Data.Games}}<option value="{{.Key}}" {{if eq .Key $g.Key}}selected{{end}}>{{.Title}}</option>{{end}}</select>
   <button type="submit">Show</button>
 </form>
-<p class="hint">Counts of stored records for {{$g.Title}}. A record is one stored result; it is not a play session or a credit, and the original protocol records no times, so nothing here is per day or per hour. Refreshed at most every 30 seconds; prepared {{clock .At}}.</p>
+<p class="hint">Counts of stored records for {{$g.Title}}. A record is one stored result; it is not a play session or a credit. Only results stored since e-AmuseLink began recording times count by day. Refreshed at most every 30 seconds; prepared {{clock .At}}.</p>
 <div class="tiles">
   {{if $f.Named}}<div class="tile"><b>{{num .Named}}</b><span>named ranking records</span></div>
   <div class="tile"><b>{{num .Records}}</b><span>anonymous results</span></div>
@@ -15,6 +15,8 @@
   <div class="tile"><b>{{num .Bests}}</b><span>personal bests (player, {{if $f.Course}}song or course{{else}}song{{end}} and {{$f.ChartLabel}})</span></div>{{end}}
   <div class="tile"><b>{{num (len .Charts)}}</b><span>charts with results</span></div>
 </div>
+<section class="card"><h2>Results per day</h2><p class="hint">Results stored on each of the last 14 days, by this computer's clock and time zone{{if $f.Named}}, named ranking records included{{end}}. {{num .Timed}} of {{num (add .Records .Named)}} results have a time; the others were stored before e-AmuseLink recorded times.</p>
+  {{if .Days}}{{template "bars" .Days}}{{else}}<p class="hint">No result has a time yet.</p>{{end}}</section>
 <div class="grid2">
 <section class="card"><h2>Most-recorded songs</h2><p class="hint">Result records per {{$f.SongLabel}}, all {{$f.ChartLabel}} values together{{if $f.Course}}, courses apart{{end}}.</p>
   {{if .TopSongs}}<table class="bars">{{range .TopSongs}}<tr><th>{{$f.SongLabel}} {{.Label}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>

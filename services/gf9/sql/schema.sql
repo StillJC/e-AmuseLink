@@ -1,6 +1,6 @@
 CREATE TABLE gf9dm8_card_profile (
     game_type INTEGER NOT NULL,
-    cardid TEXT NOT NULL UNIQUE,
+    cardid TEXT NOT NULL,
 
     name TEXT NOT NULL,
     recovery INTEGER NOT NULL,
@@ -8,13 +8,15 @@ CREATE TABLE gf9dm8_card_profile (
     hidden INTEGER NOT NULL,
     skill INTEGER NOT NULL DEFAULT 0,
     expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
 
     PRIMARY KEY(game_type, cardid)
 );
 
 CREATE TABLE gf9dm8_puzzles (
     game_type INTEGER NOT NULL,
-    cardid TEXT NOT NULL UNIQUE,
+    cardid TEXT NOT NULL,
 
     number INTEGER NOT NULL,
     flags INTEGER NOT NULL,
@@ -65,7 +67,8 @@ CREATE TABLE gf9dm8_scores (
     skill INTEGER NOT NULL,
     combo INTEGER NOT NULL,
     encore INTEGER NOT NULL DEFAULT 0,
-    extra INTEGER NOT NULL DEFAULT 0
+    extra INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER -- Unix time (UTC) the result was stored; NULL for results stored before schema version 2
 );
 
 CREATE TABLE gf9dm8_messages (

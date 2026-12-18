@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="hint">The ten games e-AmuseLink serves and what their stored records hold. Counts are stored records, not play sessions: one credit can store several results, and the original protocol records no times. Guitar and drum games of a generation share tables but never their records.</p>
+<p class="hint">The ten games e-AmuseLink serves and what their stored records hold. Counts are stored records, not play sessions: one credit can store several results. e-AmuseLink records when it stores each result; the games send no times. Guitar and drum games of a generation share tables but never their records.</p>
 <div class="games">{{range .Data}}{{$c := .Count}}
 <section class="card game">
   <h2>{{.Game.Title}}</h2>
@@ -11,6 +11,7 @@
     {{if .Game.Family.Named}}<dt>Named ranking records</dt><dd>{{num $c.Named}}</dd>
     <dt>Anonymous results</dt><dd>{{num $c.Records}}</dd>
     {{else}}<dt>Result records</dt><dd>{{num $c.Records}}{{if $c.Guests}} <span class="hint inline">{{num $c.Guests}} without a card</span>{{end}}</dd>{{end}}
+    {{if $c.Active}}<dt>Last 24 hours / 7 days</dt><dd>{{num $c.Day}} / {{num $c.Week}}{{if $c.Untimed}} <span class="hint inline">{{num $c.Untimed}} stored before times were recorded</span>{{end}}</dd>{{end}}
     <dt>Stores</dt><dd>{{range $i, $x := .Game.Features}}{{if $i}}, {{end}}{{$x}}{{end}}</dd>
   </dl>
   {{if not $c.Active}}<p class="hint">Supported, with no records yet.</p>{{end}}

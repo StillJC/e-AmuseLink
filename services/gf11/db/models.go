@@ -4,6 +4,10 @@
 
 package db
 
+import (
+	"database/sql"
+)
+
 type Gf11dm10CardProfile struct {
 	GameType   int64
 	Gdid       int64
@@ -17,6 +21,8 @@ type Gf11dm10CardProfile struct {
 	Recovery   int64
 	Skill      int64
 	Expired    int64
+	CreatedAt  sql.NullInt64
+	UpdatedAt  sql.NullInt64
 }
 
 type Gf11dm10Land struct {
@@ -38,20 +44,21 @@ type Gf11dm10Puzzle struct {
 }
 
 type Gf11dm10Score struct {
-	ID       int64
-	Gdid     int64
-	GameType int64
-	Netid    int64
-	Courseid int64
-	SeqMode  int64
-	Flags    int64
-	Score    int64
-	Clear    int64
-	Combo    int64
-	Skill    int64
-	Perc     int64
-	Irall    int64
-	Ircom    int64
+	ID        int64
+	Gdid      int64
+	GameType  int64
+	Netid     int64
+	Courseid  int64
+	SeqMode   int64
+	Flags     int64
+	Score     int64
+	Clear     int64
+	Combo     int64
+	Skill     int64
+	Perc      int64
+	Irall     int64
+	Ircom     int64
+	CreatedAt sql.NullInt64
 }
 
 type Gf11dm10Shop struct {

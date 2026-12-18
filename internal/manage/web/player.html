@@ -7,12 +7,14 @@
     <dt>Result records</dt><dd>{{num .Results}}</dd>
     {{if .Recovery}}<dt>recovery</dt><dd>{{.Recovery}}</dd>{{end}}
     {{if .PuzzleNo}}<dt>Current puzzle</dt><dd>{{.PuzzleNo}}</dd>{{end}}
+    <dt>Profile made</dt><dd>{{template "stamp" .Created}}</dd>
+    <dt>Last changed by a game</dt><dd>{{template "stamp" .Changed}}</dd>
     <dt>Status</dt><dd>{{if .Expired}}Expired: the game is told this card is inactive{{else}}Active{{end}}</dd>
   </dl>
   <p class="hint">Read only. The name is what the player entered; other games keep their own profiles for the same card.</p>
 </section>
 <h2>Latest recorded results</h2>
-<p class="hint">Newest first, by the order results were stored; the original protocol records no times. At most 20.</p>
+<p class="hint">Newest first, in the order results were stored. Times are this computer's, recorded by e-AmuseLink when it stored the result; the games send none. Results stored before e-AmuseLink recorded times (before schema version 2) show —. At most 20.</p>
 {{if .Latest}}{{template "results" (results .Game .Latest false false)}}{{else}}<p>No results recorded.</p>{{end}}
 <h2>Personal bests</h2>
 <p class="hint">The highest score on each {{if $f.Course}}song or course{{else}}song{{end}} and {{$f.ChartLabel}}, the first of equal ones; its other values are from the same result.{{if gt .BestsTotal (len .Bests)}} The first {{len .Bests}} of {{num .BestsTotal}}.{{end}}</p>

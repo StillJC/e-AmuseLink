@@ -3,15 +3,17 @@
   <div class="tile"><b>{{num .TotalRecords}}</b><span>result records</span></div>
   <div class="tile"><b>{{num .TotalProfiles}}</b><span>profiles</span></div>
   <div class="tile"><b>{{.ActiveGames}}</b><span>of 10 games with records</span></div>
+  <div class="tile"><b>{{num .TotalDay}}</b><span>results in the last 24 hours</span></div>
+  <div class="tile"><b>{{num .TotalWeek}}</b><span>in the last 7 days</span></div>
 </div>
 {{if .ActiveGames}}<h3>Latest recorded results</h3>
-<p class="hint">The last result stored for each game with records. Games are listed in their own order: no times are recorded, so results of different games cannot be put in order.</p>
+<p class="hint">The last result stored for each game with records, and when e-AmuseLink stored it.{{if .TotalUntimed}} {{num .TotalUntimed}} result{{if ne .TotalUntimed 1}}s were{{else}} was{{end}} stored before e-AmuseLink recorded times; they count in the totals but not in the last 24 hours or 7 days.{{end}}</p>
 <div class="table"><table>
-  <thead><tr><th>Game</th><th>Player</th><th>Song · chart</th><th class="n">Score</th><th class="n">Records</th></tr></thead>
+  <thead><tr><th>Game</th><th>Player</th><th>Song · chart</th><th class="n">Score</th><th>Stored</th><th class="n">Last 7 days</th><th class="n">Records</th></tr></thead>
   <tbody>{{range .Games}}{{if .Active}}<tr><td><a href="/stats?game={{.Game.Key}}">{{.Game.Title}}</a></td>
     <td>{{with .Latest}}{{template "player" .Player}}{{else}}<span class="hint">named records only</span>{{end}}</td>
     <td>{{with .Latest}}{{if ne .Course -1}}Course {{.Course}}{{else}}{{.Song}}{{end}} · {{.Chart}}{{end}}</td>
-    <td class="n">{{with .Latest}}{{num .Score}}{{end}}</td><td class="n">{{num .Records}}{{if .Named}} + {{num .Named}} named{{end}}</td></tr>{{end}}{{end}}</tbody>
+    <td class="n">{{with .Latest}}{{num .Score}}{{end}}</td><td>{{with .Latest}}{{template "stamp" .Stored}}{{end}}</td><td class="n">{{num .Week}}</td><td class="n">{{num .Records}}{{if .Named}} + {{num .Named}} named{{end}}</td></tr>{{end}}{{end}}</tbody>
 </table></div>{{else}}<p class="hint">No game has stored a result yet.</p>{{end}}
 <p class="hint">Counted {{clock .At}}; counts are kept for 30 seconds. <a href="/games">All games</a></p>
 {{end}}{{end}}{{end}}

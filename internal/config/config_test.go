@@ -58,19 +58,27 @@ func TestLoggingIsAWarning(t *testing.T) {
 
 func TestInvalidConfigurations(t *testing.T) {
 	cases := map[string][2]string{
-		"all interfaces":  {`host: "127.0.0.1"`, `host: "0.0.0.0"`},
-		"LAN address":     {`host: "127.0.0.1"`, `host: "192.168.1.10"`},
-		"host name":       {`host: "127.0.0.1"`, `host: "localhost"`},
-		"IPv6 loopback":   {`host: "127.0.0.1"`, `host: "::1"`},
-		"port zero":       {`port: 8080`, `port: 0`},
-		"port too large":  {`port: 8080`, `port: 70000`},
-		"services URL":    {`services_host: "192.168.50.1"`, `services_host: "http://192.168.50.1/"`},
-		"no services":     {`services_host: "192.168.50.1"`, `services_host: ""`},
-		"driver":          {`driver: "sqlite"`, `driver: "postgres"`},
-		"memory database": {`datasource: "server.db"`, `datasource: ":memory:"`},
-		"absolute path":   {`datasource: "server.db"`, `datasource: "/var/server.db"`},
-		"parent path":     {`datasource: "server.db"`, `datasource: "../server.db"`},
-		"sqlite URI":      {`datasource: "server.db"`, `datasource: "file:server.db?mode=rwc"`},
+		"all interfaces":     {`host: "127.0.0.1"`, `host: "0.0.0.0"`},
+		"LAN address":        {`host: "127.0.0.1"`, `host: "192.168.1.10"`},
+		"host name":          {`host: "127.0.0.1"`, `host: "localhost"`},
+		"IPv6 loopback":      {`host: "127.0.0.1"`, `host: "::1"`},
+		"mapped IPv4":        {`host: "127.0.0.1"`, `host: "::ffff:127.0.0.1"`},
+		"loopback network":   {`host: "127.0.0.1"`, `host: "127.0.0.0"`},
+		"loopback broadcast": {`host: "127.0.0.1"`, `host: "127.255.255.255"`},
+		"leading zero":       {`host: "127.0.0.1"`, `host: "127.0.0.01"`},
+		"short form":         {`host: "127.0.0.1"`, `host: "127.1"`},
+		"with port":          {`host: "127.0.0.1"`, `host: "127.0.0.1:8080"`},
+		"space":              {`host: "127.0.0.1"`, `host: " 127.0.0.1"`},
+		"next to loopback":   {`host: "127.0.0.1"`, `host: "128.0.0.1"`},
+		"port zero":          {`port: 8080`, `port: 0`},
+		"port too large":     {`port: 8080`, `port: 70000`},
+		"services URL":       {`services_host: "192.168.50.1"`, `services_host: "http://192.168.50.1/"`},
+		"no services":        {`services_host: "192.168.50.1"`, `services_host: ""`},
+		"driver":             {`driver: "sqlite"`, `driver: "postgres"`},
+		"memory database":    {`datasource: "server.db"`, `datasource: ":memory:"`},
+		"absolute path":      {`datasource: "server.db"`, `datasource: "/var/server.db"`},
+		"parent path":        {`datasource: "server.db"`, `datasource: "../server.db"`},
+		"sqlite URI":         {`datasource: "server.db"`, `datasource: "file:server.db?mode=rwc"`},
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -86,6 +94,19 @@ func TestInvalidConfigurations(t *testing.T) {
 				t.Fatal("accepted")
 			}
 		})
+	}
+}
+
+// The game service may listen on any IPv4 loopback host address, 127.0.0.1 by default.
+func TestServerHostAcceptsTheLoopbackRange(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "127.0.0.2", "127.1.2.3", "127.255.255.254"} {
+		c, err := load(t, strings.Replace(Default, `host: "127.0.0.1"`, `host: "`+host+`"`, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Validate(); err != nil || c.Server.Host != host {
+			t.Errorf("%s: %v", host, err)
+		}
 	}
 }
 
@@ -158,7 +179,7 @@ func TestEditKeepsTheRestOfTheFile(t *testing.T) {
 	for _, newline := range []string{"\n", "\r\n"} {
 		data := []byte(strings.ReplaceAll(Default, "\n", newline))
 		s := settingsOf(t, data)
-		s.Port, s.ServicesHost, s.Keepalive, s.ShopServer, s.ManagementPort = 9000, "10.0.0.5:80", `a"b\c #d: e`, "", 9001
+		s.Host, s.Port, s.ServicesHost, s.Keepalive, s.ShopServer, s.ManagementPort = "127.0.0.2", 9000, "10.0.0.5:80", `a"b\c #d: e`, "", 9001
 		out, err := Edit(data, s)
 		if err != nil {
 			t.Fatal(err)
@@ -168,6 +189,7 @@ func TestEditKeepsTheRestOfTheFile(t *testing.T) {
 		}
 		want := string(data)
 		for _, r := range [][2]string{
+			{`host: "127.0.0.1"`, `host: "127.0.0.2"`},
 			{"port: 8080 #", "port: 9000 #"},
 			{`services_host: "192.168.50.1"`, `services_host: "10.0.0.5:80"`},
 			{`keepalive: "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"`, `keepalive: "a\"b\\c #d: e"`},

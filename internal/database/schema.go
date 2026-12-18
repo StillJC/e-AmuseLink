@@ -11,9 +11,10 @@ import (
 )
 
 // CurrentVersion is the schema version e-AmuseLink writes to PRAGMA user_version. Version 1 is the eamold schema
-// from upstream be8d773 onward, unchanged through the ArcadeDuck integration commits. Databases made by eamold
-// itself carry user_version 0.
-const CurrentVersion = 1
+// from upstream be8d773 onward, unchanged through the ArcadeDuck integration commits. Version 2 records when
+// results were stored and profiles made or changed, and keeps card identities unique per instrument rather than
+// across guitar and drums (see migrationV2). Databases made by eamold itself carry user_version 0.
+const CurrentVersion = 2
 
 // Earlier eamold schemas, each the concatenation of every services/*/sql/schema.sql of one upstream commit. They are
 // used only to recognize a database; see history/*.sql for their sources.
@@ -28,6 +29,8 @@ const (
 	// Upstream b8366f2 through 4c5185f: development builds of the first three days. Four puzzle tables had a primary
 	// key without the puzzle number, so they held one row per card. Not migrated.
 	baselineInitial = "history/eamold-b8366f2.sql"
+	// e-AmuseLink schema version 1: the eamold schema from be8d773, with user_version 1.
+	baselineV1 = "history/e-amuselink-v1.sql"
 )
 
 // Kind is what Classify found in a database.
@@ -41,7 +44,18 @@ const (
 	KindLegacyUnsupported             // user_version 0, eamold initial development schema
 	KindNewer                         // user_version above CurrentVersion
 	KindUnknown                       // anything else
+	KindPreviousV1                    // user_version 1, e-AmuseLink schema version 1
 )
+
+// Migratable says whether a database of this kind can be used: it is current, or e-AmuseLink brings it up to date,
+// after a backup, the next time the game service starts.
+func (k Kind) Migratable() bool {
+	switch k {
+	case KindCurrent, KindPreviousV1, KindLegacyCurrent, KindLegacyRelease2024:
+		return true
+	}
+	return false
+}
 
 func (k Kind) String() string {
 	switch k {
@@ -55,6 +69,8 @@ func (k Kind) String() string {
 		return "eamold June 2024 release schema (before upstream be8d773)"
 	case KindLegacyUnsupported:
 		return "eamold initial development schema (upstream b8366f2-4c5185f)"
+	case KindPreviousV1:
+		return "e-AmuseLink schema version 1"
 	case KindNewer:
 		return "newer than this e-AmuseLink"
 	default:
@@ -75,6 +91,8 @@ type Schemas struct {
 	fingerprint map[string]shape
 	release2024 map[string]shape
 	initial     map[string]shape
+	v1          map[string]shape
+	v1SQL       string // SQL that creates the version 1 schema; tests make older databases with it
 }
 
 // LoadSchemas reads every services/*/sql/schema.sql in services, applied in name order as eamold always has, and
@@ -106,10 +124,13 @@ func LoadSchemas(services fs.FS) (*Schemas, error) {
 	for _, h := range []struct {
 		file string
 		dst  *map[string]shape
-	}{{baselineRelease2024, &s.release2024}, {baselineInitial, &s.initial}} {
+	}{{baselineRelease2024, &s.release2024}, {baselineInitial, &s.initial}, {baselineV1, &s.v1}} {
 		text, err := history.ReadFile(h.file)
 		if err != nil {
 			return nil, err
+		}
+		if h.file == baselineV1 {
+			s.v1SQL = string(text)
 		}
 		if *h.dst, err = shapeOfSQL(string(text)); err != nil {
 			return nil, fmt.Errorf("%s: %w", h.file, err)
@@ -144,20 +165,28 @@ func (s *Schemas) Classify(ctx context.Context, db querier) (Classification, err
 		} else {
 			c.Kind = KindUnknown
 		}
+	case c.UserVersion == 1:
+		if c.Differences = diff(s.v1, got); len(c.Differences) == 0 {
+			c.Kind = KindPreviousV1
+		} else {
+			c.Kind = KindUnknown
+		}
 	case c.UserVersion != 0:
 		c.Kind = KindUnknown
 		c.Differences = []string{fmt.Sprintf("user_version %d is not one e-AmuseLink or eamold uses", c.UserVersion)}
 	case len(got) == 0:
 		c.Kind = KindEmpty
-	case len(diff(s.fingerprint, got)) == 0:
+	case len(diff(s.v1, got)) == 0:
+		// eamold's own current schema is e-AmuseLink's version 1.
 		c.Kind = KindLegacyCurrent
 	case len(diff(s.release2024, got)) == 0:
 		c.Kind = KindLegacyRelease2024
 	case len(diff(s.initial, got)) == 0:
 		c.Kind = KindLegacyUnsupported
 	default:
+		// An unversioned database was made by eamold, so it is described against eamold's schema.
 		c.Kind = KindUnknown
-		c.Differences = diff(s.fingerprint, got)
+		c.Differences = diff(s.v1, got)
 	}
 	return c, nil
 }

@@ -545,8 +545,9 @@ FROM (
     GROUP BY gs.netid
     ORDER BY gs.skill DESC
     LIMIT 30
-) as t)
+) as t), updated_at = CAST(strftime('%s', 'now') AS INTEGER)
 WHERE gf11dm10_card_profile.gdid = ?1
+AND gf11dm10_card_profile.game_type = ?2
 `
 
 type RecalculateTotalSkillPointsForGdidParams struct {
@@ -560,8 +561,8 @@ func (q *Queries) RecalculateTotalSkillPointsForGdid(ctx context.Context, arg Re
 }
 
 const saveScore = `-- name: SaveScore :exec
-INSERT INTO gf11dm10_scores (game_type, gdid, netid, courseid, seq_mode, flags, score, clear, combo, skill, perc, irall, ircom)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO gf11dm10_scores (game_type, gdid, netid, courseid, seq_mode, flags, score, clear, combo, skill, perc, irall, ircom, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER))
 `
 
 type SaveScoreParams struct {

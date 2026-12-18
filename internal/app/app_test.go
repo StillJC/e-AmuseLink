@@ -767,3 +767,28 @@ func TestConfigChangedDuringSaveIsKept(t *testing.T) {
 		t.Fatalf("left behind: %v", left)
 	}
 }
+
+// The game service listens on the configured loopback address, which need not be 127.0.0.1, and nowhere else.
+func TestGameServiceListensOnAnotherLoopbackAddress(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.2:0")
+	if err != nil {
+		t.Skipf("127.0.0.2 not available here: %v", err)
+	}
+	ln.Close()
+	dir, port := dataDirWithPort(t, `host: "127.0.0.1"`, `host: "127.0.0.2"`)
+	a := open(t, dir, true)
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(ctx)
+	if s := a.Status(); s.Address != fmt.Sprintf("127.0.0.2:%d", port) {
+		t.Fatalf("address %s", s.Address)
+	}
+	if resp := post(t, fmt.Sprintf("127.0.0.2:%d", port), servicesGet); resp.StatusCode != http.StatusOK {
+		t.Fatalf("services.get: %d", resp.StatusCode)
+	}
+	if c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
+		c.Close()
+		t.Fatal("also answering on 127.0.0.1")
+	}
+}

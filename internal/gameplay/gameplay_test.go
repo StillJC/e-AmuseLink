@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/StillJC/e-AmuseLink/internal/database"
 	gf10db "github.com/StillJC/e-AmuseLink/services/gf10/db"
@@ -491,5 +492,96 @@ func TestComputedSkill(t *testing.T) {
 	f.must(err)
 	if p.SkillStored || p.Skill != want || p.Skill != 40 || p.Latest[1].MusicNum != 77 {
 		t.Fatalf("skill %d (stored %v), game computes %d; latest %+v", p.Skill, p.SkillStored, want, p.Latest)
+	}
+}
+
+// Results stored since schema version 2 carry the time they were stored; older ones have none and count only in
+// the totals. Times are counted against the service's clock, by local day.
+func TestStoredTimesAndRecentActivity(t *testing.T) {
+	f := newFixture(t)
+	now := time.Date(2026, 12, 18, 15, 0, 0, 0, time.Local)
+	f.svc.now = func() time.Time { return now }
+	g := GameByKey("gf10")
+	f.gf10Profile(0, 1, "TIMED")
+	for i := 0; i < 4; i++ {
+		f.gf10Score(0, card(1), 100, 1, int64(500+i), 10)
+	}
+	// One result from before times were recorded, then results from ten days, three days and an hour ago.
+	at := func(d time.Duration) int64 { return now.Add(-d).Unix() }
+	_, err := f.db.Exec(`UPDATE gf10dm9_scores SET created_at = CASE score WHEN 500 THEN NULL WHEN 501 THEN ? WHEN 502 THEN ? ELSE ? END`,
+		at(72*time.Hour), at(240*time.Hour), at(time.Hour))
+	f.must(err)
+	f.must(func() error {
+		_, err := f.db.Exec(`UPDATE gf10dm9_card_profile SET created_at = ?, updated_at = ?`, at(240*time.Hour), at(time.Hour))
+		return err
+	}())
+
+	sum, err := f.svc.Summary(f.ctx)
+	f.must(err)
+	var c GameCount
+	for _, x := range sum.Games {
+		if x.Game == g {
+			c = x
+		}
+	}
+	if c.Day != 1 || c.Week != 2 || c.Untimed != 1 || sum.TotalDay != 1 || sum.TotalWeek != 2 || sum.TotalUntimed != 1 {
+		t.Fatalf("summary: %+v", c)
+	}
+	if c.Latest == nil || c.Latest.Stored.Int64 != at(time.Hour) {
+		t.Fatalf("latest: %+v", c.Latest)
+	}
+
+	st, err := f.svc.Stats(f.ctx, g)
+	f.must(err)
+	if st.Timed != 3 || len(st.Days) != statsDays {
+		t.Fatalf("stats: timed %d, %d days", st.Timed, len(st.Days))
+	}
+	if d := st.Days; d[statsDays-1].Count != 1 || d[statsDays-4].Count != 1 || d[statsDays-11].Count != 1 || d[statsDays-1].Pct != 100 {
+		t.Fatalf("days: %+v", d)
+	}
+
+	list := f.players(g, "", 1)
+	if len(list.Rows) != 1 || list.Rows[0].Changed.Int64 != at(time.Hour) {
+		t.Fatalf("players: %+v", list.Rows)
+	}
+	page, err := f.svc.Player(f.ctx, list.Rows[0].Player.Link)
+	f.must(err)
+	if page.Created.Int64 != at(240*time.Hour) || page.Changed.Int64 != at(time.Hour) {
+		t.Fatalf("player: created %v changed %v", page.Created, page.Changed)
+	}
+	untimed := 0
+	for _, r := range page.Latest {
+		if !r.Stored.Valid {
+			untimed++
+		}
+	}
+	if len(page.Latest) != 4 || untimed != 1 {
+		t.Fatalf("player results: %+v", page.Latest)
+	}
+	rk := f.ranking(RankingQuery{Game: g, Mode: ModeAll, Song: 100, Chart: 1})
+	if len(rk.Rows) != 4 || rk.Rows[0].Stored.Int64 != at(time.Hour) || rk.Rows[3].Stored.Valid {
+		t.Fatalf("ranking: %+v", rk.Rows)
+	}
+}
+
+// Named GF8/DM7 ranking records count as results in recent activity.
+func TestNamedRecordsCountAsRecentActivity(t *testing.T) {
+	f := newFixture(t)
+	q := gf8db.New(f.db)
+	f.must(q.AddRankedScore(f.ctx, gf8db.AddRankedScoreParams{GameType: 0, Musicid: 9, Seq: 1, Score: 700, Flags: 0, Name: "AAA"}))
+	f.must(q.AddScore(f.ctx, gf8db.AddScoreParams{GameType: 0, Musicid: 9, Seq: 1, Score: 650}))
+	sum, err := f.svc.Summary(f.ctx)
+	f.must(err)
+	if c := sum.Games[0]; c.Day != 2 || c.Week != 2 || c.Untimed != 0 {
+		t.Fatalf("summary: %+v", c)
+	}
+	rk := f.ranking(RankingQuery{Game: GameByKey("gf8"), Song: 9, Chart: 1})
+	if len(rk.Rows) != 1 || !rk.Rows[0].Stored.Valid {
+		t.Fatalf("named ranking: %+v", rk.Rows)
+	}
+	st, err := f.svc.Stats(f.ctx, GameByKey("gf8"))
+	f.must(err)
+	if st.Timed != 2 || st.Days[statsDays-1].Count != 2 {
+		t.Fatalf("stats: %+v", st.Days)
 	}
 }

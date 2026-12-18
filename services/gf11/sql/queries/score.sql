@@ -1,6 +1,6 @@
 -- name: SaveScore :exec
-INSERT INTO gf11dm10_scores (game_type, gdid, netid, courseid, seq_mode, flags, score, clear, combo, skill, perc, irall, ircom)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO gf11dm10_scores (game_type, gdid, netid, courseid, seq_mode, flags, score, clear, combo, skill, perc, irall, ircom, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER));
 
 -- name: RecalculateTotalSkillPointsForGdid :exec
 UPDATE gf11dm10_card_profile
@@ -14,8 +14,9 @@ FROM (
     GROUP BY gs.netid
     ORDER BY gs.skill DESC
     LIMIT 30
-) as t)
-WHERE gf11dm10_card_profile.gdid = ?1;
+) as t), updated_at = CAST(strftime('%s', 'now') AS INTEGER)
+WHERE gf11dm10_card_profile.gdid = ?1
+AND gf11dm10_card_profile.game_type = ?2;
 
 -- name: GetSongTotalPlayCount :one
 SELECT COUNT(*)

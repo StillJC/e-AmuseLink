@@ -15,7 +15,7 @@ import (
 // changes only that one.
 func alter(t *testing.T, s *Schemas, old, new string) string {
 	t.Helper()
-	text := strings.ReplaceAll(s.current, "\r\n", "\n")
+	text := strings.ReplaceAll(s.v1SQL, "\r\n", "\n")
 	start := strings.Index(text, "CREATE TABLE gf8dm7puv_card_profile (")
 	if start < 0 {
 		t.Fatal("gf8dm7puv_card_profile not found")

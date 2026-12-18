@@ -66,7 +66,7 @@ type Request_GameData_GameEnd struct {
 		} `xml:"condition"`
 
 		Puzzle struct {
-			Number int `xml:"number,attr"`
+			Number int `xml:"no,attr"` // the games send <puzzle no="…" flags="…" out="…"/>
 			Flags  int `xml:"flags,attr"`
 			Out    int `xml:"out,attr"`
 		} `xml:"puzzle"`

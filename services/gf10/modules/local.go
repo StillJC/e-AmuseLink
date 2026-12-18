@@ -732,6 +732,9 @@ func (m *moduleLocal) gamedata_gameend(q *db.Queries, elm internal_models.Method
 				GameType: m.gameType,
 				Cardid:   player.CardId,
 				Netid:    int64(stage.NetId),
+				// GF10 and DM9 send no course in gameend (no <stagedata>, no crsid; checked in both games' programs),
+				// so every result is a song's: -1, the column's own default, as GF11/DM10 store song results.
+				Courseid: -1,
 				SeqMode:  int64(stage.SeqMode),
 				Flags:    int64(stage.Flags),
 				Score:    int64(stage.Score),

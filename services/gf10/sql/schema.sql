@@ -1,6 +1,6 @@
 CREATE TABLE gf10dm9_card_profile (
     game_type INTEGER NOT NULL,
-    cardid TEXT NOT NULL UNIQUE,
+    cardid TEXT NOT NULL,
 
     name TEXT NOT NULL,
     pass VARCHAR(4) NOT NULL,
@@ -10,6 +10,8 @@ CREATE TABLE gf10dm9_card_profile (
     -- game_type text,
     skill INTEGER NOT NULL DEFAULT 0,
     expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
 
     PRIMARY KEY(game_type, cardid)
 );
@@ -40,7 +42,8 @@ CREATE TABLE gf10dm9_scores (
     skill INTEGER NOT NULL,
     perc INTEGER NOT NULL,
     irall INTEGER NOT NULL DEFAULT 0, -- TODO: Remove these defaults before release
-    ircom INTEGER NOT NULL DEFAULT 0
+    ircom INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER -- Unix time (UTC) the result was stored; NULL for results stored before schema version 2
 );
 
 CREATE TABLE gf10dm9_shops (

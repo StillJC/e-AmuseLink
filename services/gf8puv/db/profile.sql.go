@@ -10,7 +10,7 @@ import (
 )
 
 const getProfileByCardId = `-- name: GetProfileByCardId :one
-SELECT game_type, cardid, name, color, recovery, styles, hidden, expired
+SELECT game_type, cardid, name, color, recovery, styles, hidden, expired, created_at, updated_at
 FROM gf8dm7puv_card_profile
 WHERE cardid = ?
 AND game_type = ?
@@ -33,15 +33,17 @@ func (q *Queries) GetProfileByCardId(ctx context.Context, arg GetProfileByCardId
 		&i.Styles,
 		&i.Hidden,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const updateCardProfile = `-- name: UpdateCardProfile :exec
-INSERT INTO gf8dm7puv_card_profile (game_type, cardid, name, color, recovery, styles, hidden)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO gf8dm7puv_card_profile (game_type, cardid, name, color, recovery, styles, hidden, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CAST(strftime('%s', 'now') AS INTEGER), CAST(strftime('%s', 'now') AS INTEGER))
 ON CONFLICT (game_type, cardid) DO
-UPDATE SET color=?4, recovery=?5, styles=?6, hidden=?7
+UPDATE SET color=?4, recovery=?5, styles=?6, hidden=?7, updated_at=CAST(strftime('%s', 'now') AS INTEGER)
 `
 
 type UpdateCardProfileParams struct {

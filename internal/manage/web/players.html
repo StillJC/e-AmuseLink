@@ -8,10 +8,10 @@
 </form>
 {{if .List.Rows}}
 <div class="table card"><table>
-  <thead><tr><th>Name</th><th>Card</th>{{if .List.Game.Family.ProfileSkill}}<th class="n">Skill</th>{{end}}<th class="n">Result records</th><th>Status</th></tr></thead>
+  <thead><tr><th>Name</th><th>Card</th>{{if .List.Game.Family.ProfileSkill}}<th class="n">Skill</th>{{end}}<th class="n">Result records</th><th>Last changed</th><th>Status</th></tr></thead>
   <tbody>{{range .List.Rows}}
     <tr><td>{{if .Player.Link}}<a href="/players/{{.Player.Link}}">{{if .Player.Name}}{{.Player.Name}}{{else}}(no name){{end}}</a>{{end}}</td><td><code>{{.Player.Masked}}</code></td>
-    {{if $.Data.List.Game.Family.ProfileSkill}}<td class="n">{{num .Skill}}</td>{{end}}<td class="n">{{num .Results}}</td><td>{{if .Expired}}Expired{{end}}</td></tr>{{end}}
+    {{if $.Data.List.Game.Family.ProfileSkill}}<td class="n">{{num .Skill}}</td>{{end}}<td class="n">{{num .Results}}</td><td>{{template "stamp" .Changed}}</td><td>{{if .Expired}}Expired{{end}}</td></tr>{{end}}
   </tbody></table></div>
 <p class="hint">{{num .List.Total}} {{if .List.Search}}matching {{end}}profile{{if ne .List.Total 1}}s{{end}} in {{.List.Game.Title}}.</p>
 {{template "pager" .Pager}}

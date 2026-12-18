@@ -10,9 +10,9 @@ import (
 )
 
 const createCardProfile = `-- name: CreateCardProfile :one
-INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired
+INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), CAST(strftime('%s', 'now') AS INTEGER))
+RETURNING game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, created_at, updated_at
 `
 
 type CreateCardProfileParams struct {
@@ -55,12 +55,14 @@ func (q *Queries) CreateCardProfile(ctx context.Context, arg CreateCardProfilePa
 		&i.Recovery,
 		&i.Skill,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getProfileByCardId = `-- name: GetProfileByCardId :one
-SELECT game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired
+SELECT game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, created_at, updated_at
 FROM gf11dm10_card_profile
 WHERE cardid = ?
 AND game_type = ?
@@ -87,12 +89,14 @@ func (q *Queries) GetProfileByCardId(ctx context.Context, arg GetProfileByCardId
 		&i.Recovery,
 		&i.Skill,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getProfileByGdId = `-- name: GetProfileByGdId :one
-SELECT game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired
+SELECT game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, created_at, updated_at
 FROM gf11dm10_card_profile
 WHERE gdid = ?
 AND game_type = ?
@@ -119,6 +123,8 @@ func (q *Queries) GetProfileByGdId(ctx context.Context, arg GetProfileByGdIdPara
 		&i.Recovery,
 		&i.Skill,
 		&i.Expired,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -179,7 +185,7 @@ func (q *Queries) GetRecentPuzzle(ctx context.Context, arg GetRecentPuzzleParams
 
 const updateRecoveryCount = `-- name: UpdateRecoveryCount :exec
 UPDATE gf11dm10_card_profile
-SET recovery = ?
+SET recovery = ?, updated_at = CAST(strftime('%s', 'now') AS INTEGER)
 WHERE gdid = ?
 AND game_type = ?
 `

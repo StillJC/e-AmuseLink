@@ -133,3 +133,41 @@ func Injected(t *testing.T, err error, want string) {
 		t.Fatalf("got error %v, want one containing %q", err, want)
 	}
 }
+
+// Timed fails the test unless query returns at least one row and every value it returns is a Unix time from
+// from to to, inclusive: the times a write made between two readings of the clock.
+func Timed(t *testing.T, conn *sql.DB, query string, from, to int64) {
+	t.Helper()
+	rows, err := conn.Query(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var v sql.NullInt64
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		if !v.Valid || v.Int64 < from || v.Int64 > to {
+			t.Errorf("%s: %v, want a time from %d to %d", query, v, from, to)
+		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Errorf("%s: no rows", query)
+	}
+}
+
+// Int runs a query that returns one integer.
+func Int(t *testing.T, conn *sql.DB, query string, args ...any) int64 {
+	t.Helper()
+	var v int64
+	if err := conn.QueryRow(query, args...).Scan(&v); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	return v
+}

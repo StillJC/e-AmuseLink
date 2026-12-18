@@ -2,7 +2,7 @@ CREATE TABLE gf11dm10_card_profile (
     game_type INTEGER NOT NULL DEFAULT 0,
     gdid INTEGER NOT NULL,
 
-    cardid TEXT NOT NULL UNIQUE,
+    cardid TEXT NOT NULL,
     irid TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     pass VARCHAR(4) NOT NULL,
@@ -12,8 +12,11 @@ CREATE TABLE gf11dm10_card_profile (
     recovery INTEGER NOT NULL DEFAULT 0,
     skill INTEGER NOT NULL DEFAULT 0,
     expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
 
-    PRIMARY KEY(game_type, gdid)
+    PRIMARY KEY(game_type, gdid),
+    UNIQUE(game_type, cardid)
 );
 
 CREATE TABLE gf11dm10_puzzle (
@@ -52,7 +55,8 @@ CREATE TABLE gf11dm10_scores (
     skill INTEGER NOT NULL,
     perc INTEGER NOT NULL,
     irall INTEGER NOT NULL DEFAULT 0,
-    ircom INTEGER NOT NULL DEFAULT 0
+    ircom INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER -- Unix time (UTC) the result was stored; NULL for results stored before schema version 2
 );
 
 CREATE TABLE gf11dm10_shops (

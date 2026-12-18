@@ -186,7 +186,7 @@ func check(ctx context.Context, a *app.App) int {
 		fmt.Println("  " + d)
 	}
 	switch c.Kind {
-	case database.KindCurrent, database.KindLegacyCurrent, database.KindLegacyRelease2024:
+	case database.KindCurrent, database.KindPreviousV1, database.KindLegacyCurrent, database.KindLegacyRelease2024:
 		return 0 // usable; a legacy schema is brought up to date, after a backup, on the next start
 	}
 	return 1

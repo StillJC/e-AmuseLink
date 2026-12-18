@@ -13,9 +13,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Settings are the values the management interface may change. Addresses the services listen on, the database file
-// and static folders are not among them: they stay as the file says.
+// Settings are the values the management interface may change. The management page's own address, the database
+// file and static folders are not among them: they stay as the file says.
 type Settings struct {
+	Host           string // server.host
 	Port           int    // server.port
 	ServicesHost   string // server.services_host
 	Keepalive      string // server.keepalive
@@ -25,6 +26,7 @@ type Settings struct {
 
 func (c *Config) Settings() Settings {
 	return Settings{
+		Host:           c.Server.Host,
 		Port:           c.Server.Port,
 		ServicesHost:   c.Server.ServicesUrl,
 		Keepalive:      c.Server.Keepalive,
@@ -34,6 +36,7 @@ func (c *Config) Settings() Settings {
 }
 
 func (c *Config) apply(s Settings) {
+	c.Server.Host = s.Host
 	c.Server.Port = s.Port
 	c.Server.ServicesUrl = s.ServicesHost
 	c.Server.Keepalive = s.Keepalive
@@ -44,6 +47,9 @@ func (c *Config) apply(s Settings) {
 // Changed returns the configuration keys whose values differ between s and t.
 func (s Settings) Changed(t Settings) []string {
 	var keys []string
+	if s.Host != t.Host {
+		keys = append(keys, "server.host")
+	}
 	if s.Port != t.Port {
 		keys = append(keys, "server.port")
 	}
@@ -101,6 +107,7 @@ func Edit(data []byte, s Settings) ([]byte, error) {
 		changed      bool
 		number       bool
 	}{
+		{"server", "host", s.Host, s.Host != current.Host, false},
 		{"server", "port", strconv.Itoa(s.Port), s.Port != current.Port, true},
 		{"server", "services_host", s.ServicesHost, s.ServicesHost != current.ServicesHost, false},
 		{"server", "keepalive", s.Keepalive, s.Keepalive != current.Keepalive, false},

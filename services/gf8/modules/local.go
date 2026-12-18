@@ -296,7 +296,8 @@ func (m *moduleLocal) gamedata_rankset(q *db.Queries, elm internal_models.Method
 			return nil, fmt.Errorf("rankset: invalid rank scores")
 		}
 
-		flags := utils.SplitListStringInt64(player.Scores)
+		// GF8 and DM7 send each player's flags in their own attribute: <player seq="…" score="…" flags="…" name="…"/>.
+		flags := utils.SplitListStringInt64(player.Flags)
 		if len(flags) != request.Rank.StageCount {
 			return nil, fmt.Errorf("rankset: invalid rank flags")
 		}

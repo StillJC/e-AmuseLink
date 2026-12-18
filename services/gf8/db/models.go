@@ -4,6 +4,10 @@
 
 package db
 
+import (
+	"database/sql"
+)
+
 type Gf8dm7Demomusic struct {
 	GameType int64
 	Musicid  int64
@@ -23,21 +27,23 @@ type Gf8dm7Message struct {
 }
 
 type Gf8dm7RankedScore struct {
-	ID       int64
-	GameType int64
-	Musicid  int64
-	Seq      int64
-	Score    int64
-	Flags    int64
-	Name     string
+	ID        int64
+	GameType  int64
+	Musicid   int64
+	Seq       int64
+	Score     int64
+	Flags     int64
+	Name      string
+	CreatedAt sql.NullInt64
 }
 
 type Gf8dm7Score struct {
-	ID       int64
-	GameType int64
-	Musicid  int64
-	Seq      int64
-	Score    int64
+	ID        int64
+	GameType  int64
+	Musicid   int64
+	Seq       int64
+	Score     int64
+	CreatedAt sql.NullInt64
 }
 
 type Gf8dm7Shop struct {

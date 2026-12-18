@@ -179,7 +179,7 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 	switch c.Kind {
 	case KindCurrent:
 		return h, report, nil
-	case KindLegacyCurrent, KindLegacyRelease2024:
+	case KindPreviousV1, KindLegacyCurrent, KindLegacyRelease2024:
 		// handled below
 	case KindEmpty:
 		return fail(fmt.Errorf("%w: %s exists but has no tables. It was not made by eamold or e-AmuseLink; move it "+
@@ -199,7 +199,7 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 	if err := check(ctx, db, "integrity_check"); err != nil {
 		return fail(fmt.Errorf("database %s: %w", path, err))
 	}
-	backup, err := Backup(ctx, db, backupsDir, "before-v1", schemas)
+	backup, err := Backup(ctx, db, backupsDir, fmt.Sprintf("before-v%d", CurrentVersion), schemas)
 	if err != nil {
 		return fail(fmt.Errorf("backing up %s before changing it: %w", path, err))
 	}
@@ -209,6 +209,11 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 	if c.Kind == KindLegacyRelease2024 {
 		statements = migrationRelease2024
 	}
+	if c.Kind != KindPreviousV1 {
+		// An unversioned eamold database has, after the step above, the version 1 schema.
+		statements = append(statements[:len(statements):len(statements)], "PRAGMA user_version = 1")
+	}
+	statements = append(statements[:len(statements):len(statements)], migrationV2...)
 	if err := apply(ctx, db, statements, schemas); err != nil {
 		return fail(fmt.Errorf("updating %s (unchanged; backup %s): %w", path, backup, err))
 	}
@@ -230,6 +235,145 @@ var migrationRelease2024 = []string{`CREATE TABLE gf10dm9_ex_progress (
 
     PRIMARY KEY (game_type, cardid, exid)
 )`}
+
+// migrationV2 is the change from schema version 1 to 2, frozen as it was written: later schema versions must add
+// their own migrations and never change this one, so that it always means the same thing. A variable only so that
+// tests can substitute a faulty migration.
+//
+// Result tables gain created_at, NULL in every existing row (no time was recorded, and none is inferred). ADD COLUMN
+// leaves rows, their ids and the AUTOINCREMENT sequence as they are.
+//
+// Profile and puzzle tables are rebuilt, because SQLite cannot drop a column constraint: each loses cardid UNIQUE, a
+// remnant of eamold's first schema (upstream b8366f2) that the table's own primary key, (game_type, cardid[, number]),
+// contradicts. It let a card have a profile, or one puzzle row, for guitar or drums but not both. GF11/DM10, whose
+// key is (game_type, gdid), gets UNIQUE(game_type, cardid) instead; irid UNIQUE is kept, its purpose being unknown.
+// Profiles also gain created_at and updated_at, NULL in existing rows. Each row is copied with its rowid and every
+// column named on both sides, so that nothing depends on column order. None of these tables has an INTEGER PRIMARY
+// KEY or AUTOINCREMENT: a row's gameplay identity is its primary key, which is copied with it.
+var migrationV2 = []string{
+	"ALTER TABLE gf8dm7_scores ADD COLUMN created_at INTEGER",
+	"ALTER TABLE gf8dm7_ranked_scores ADD COLUMN created_at INTEGER",
+	"ALTER TABLE gf8dm7puv_scores ADD COLUMN created_at INTEGER",
+	"ALTER TABLE gf9dm8_scores ADD COLUMN created_at INTEGER",
+	"ALTER TABLE gf10dm9_scores ADD COLUMN created_at INTEGER",
+	"ALTER TABLE gf11dm10_scores ADD COLUMN created_at INTEGER",
+
+	`CREATE TABLE gf8dm7puv_card_profile_v2 (
+    game_type INTEGER NOT NULL,
+    cardid TEXT NOT NULL,
+
+    name TEXT NOT NULL,
+    color INTEGER NOT NULL,
+    recovery INTEGER NOT NULL,
+    styles INTEGER NOT NULL,
+    hidden INTEGER NOT NULL,
+    expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
+
+    PRIMARY KEY(game_type, cardid)
+)`,
+	"INSERT INTO gf8dm7puv_card_profile_v2 (rowid, game_type, cardid, name, color, recovery, styles, hidden, expired, created_at, updated_at) " +
+		"SELECT rowid, game_type, cardid, name, color, recovery, styles, hidden, expired, NULL, NULL FROM gf8dm7puv_card_profile",
+	"DROP TABLE gf8dm7puv_card_profile",
+	"ALTER TABLE gf8dm7puv_card_profile_v2 RENAME TO gf8dm7puv_card_profile",
+
+	`CREATE TABLE gf8dm7puv_puzzles_v2 (
+    game_type INTEGER NOT NULL,
+    cardid TEXT NOT NULL,
+
+    number INTEGER NOT NULL,
+    flags INTEGER NOT NULL,
+    out INTEGER NOT NULL,
+
+    PRIMARY KEY(game_type, cardid, number)
+)`,
+	"INSERT INTO gf8dm7puv_puzzles_v2 (rowid, game_type, cardid, number, flags, out) " +
+		"SELECT rowid, game_type, cardid, number, flags, out FROM gf8dm7puv_puzzles",
+	"DROP TABLE gf8dm7puv_puzzles",
+	"ALTER TABLE gf8dm7puv_puzzles_v2 RENAME TO gf8dm7puv_puzzles",
+
+	`CREATE TABLE gf9dm8_card_profile_v2 (
+    game_type INTEGER NOT NULL,
+    cardid TEXT NOT NULL,
+
+    name TEXT NOT NULL,
+    recovery INTEGER NOT NULL,
+    styles INTEGER NOT NULL,
+    hidden INTEGER NOT NULL,
+    skill INTEGER NOT NULL DEFAULT 0,
+    expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
+
+    PRIMARY KEY(game_type, cardid)
+)`,
+	"INSERT INTO gf9dm8_card_profile_v2 (rowid, game_type, cardid, name, recovery, styles, hidden, skill, expired, created_at, updated_at) " +
+		"SELECT rowid, game_type, cardid, name, recovery, styles, hidden, skill, expired, NULL, NULL FROM gf9dm8_card_profile",
+	"DROP TABLE gf9dm8_card_profile",
+	"ALTER TABLE gf9dm8_card_profile_v2 RENAME TO gf9dm8_card_profile",
+
+	`CREATE TABLE gf9dm8_puzzles_v2 (
+    game_type INTEGER NOT NULL,
+    cardid TEXT NOT NULL,
+
+    number INTEGER NOT NULL,
+    flags INTEGER NOT NULL,
+    out INTEGER NOT NULL,
+
+    PRIMARY KEY(game_type, cardid, number)
+)`,
+	"INSERT INTO gf9dm8_puzzles_v2 (rowid, game_type, cardid, number, flags, out) " +
+		"SELECT rowid, game_type, cardid, number, flags, out FROM gf9dm8_puzzles",
+	"DROP TABLE gf9dm8_puzzles",
+	"ALTER TABLE gf9dm8_puzzles_v2 RENAME TO gf9dm8_puzzles",
+
+	`CREATE TABLE gf10dm9_card_profile_v2 (
+    game_type INTEGER NOT NULL,
+    cardid TEXT NOT NULL,
+
+    name TEXT NOT NULL,
+    pass VARCHAR(4) NOT NULL,
+    type INTEGER NOT NULL DEFAULT 0,
+    update_flag INTEGER NOT NULL DEFAULT 0,
+    recovery INTEGER NOT NULL DEFAULT 0,
+    skill INTEGER NOT NULL DEFAULT 0,
+    expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
+
+    PRIMARY KEY(game_type, cardid)
+)`,
+	"INSERT INTO gf10dm9_card_profile_v2 (rowid, game_type, cardid, name, pass, type, update_flag, recovery, skill, expired, created_at, updated_at) " +
+		"SELECT rowid, game_type, cardid, name, pass, type, update_flag, recovery, skill, expired, NULL, NULL FROM gf10dm9_card_profile",
+	"DROP TABLE gf10dm9_card_profile",
+	"ALTER TABLE gf10dm9_card_profile_v2 RENAME TO gf10dm9_card_profile",
+
+	`CREATE TABLE gf11dm10_card_profile_v2 (
+    game_type INTEGER NOT NULL DEFAULT 0,
+    gdid INTEGER NOT NULL,
+
+    cardid TEXT NOT NULL,
+    irid TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    pass VARCHAR(4) NOT NULL,
+    type INTEGER NOT NULL DEFAULT 0,
+    update_flag INTEGER NOT NULL DEFAULT 0,
+    puzzle_no INTEGER NOT NULL DEFAULT 0,
+    recovery INTEGER NOT NULL DEFAULT 0,
+    skill INTEGER NOT NULL DEFAULT 0,
+    expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER, -- Unix time (UTC) the profile was made; NULL for profiles made before schema version 2
+    updated_at INTEGER, -- Unix time (UTC) a game last changed the profile; NULL until then
+
+    PRIMARY KEY(game_type, gdid),
+    UNIQUE(game_type, cardid)
+)`,
+	"INSERT INTO gf11dm10_card_profile_v2 (rowid, game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, created_at, updated_at) " +
+		"SELECT rowid, game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, NULL, NULL FROM gf11dm10_card_profile",
+	"DROP TABLE gf11dm10_card_profile",
+	"ALTER TABLE gf11dm10_card_profile_v2 RENAME TO gf11dm10_card_profile",
+}
 
 // apply runs statements and records CurrentVersion in one transaction, and commits only if the database then has
 // exactly the current schema, checked inside the same transaction. Otherwise nothing is changed.
@@ -548,7 +692,7 @@ func Restore(ctx context.Context, src, path, backupsDir string, schemas *Schemas
 		return "", fmt.Errorf("%s: %w", src, result.Integrity)
 	}
 	switch result.Classification.Kind {
-	case KindCurrent, KindLegacyCurrent, KindLegacyRelease2024:
+	case KindCurrent, KindPreviousV1, KindLegacyCurrent, KindLegacyRelease2024:
 	default:
 		return "", fmt.Errorf("%w: %s has schema %s", ErrUnsupported, src, result.Classification.Kind)
 	}

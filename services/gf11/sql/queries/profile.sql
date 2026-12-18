@@ -11,13 +11,13 @@ WHERE gdid = ?
 AND game_type = ?;
 
 -- name: CreateCardProfile :one
-INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER), CAST(strftime('%s', 'now') AS INTEGER))
 RETURNING *;
 
 -- name: UpdateRecoveryCount :exec
 UPDATE gf11dm10_card_profile
-SET recovery = ?
+SET recovery = ?, updated_at = CAST(strftime('%s', 'now') AS INTEGER)
 WHERE gdid = ?
 AND game_type = ?;
 

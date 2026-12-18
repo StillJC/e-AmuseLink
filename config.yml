@@ -1,7 +1,7 @@
 # An example e-AmuseLink configuration for a cabinet on a LAN, kept from eamold. e-AmuseLink reads config.yml from
 # its data folder and writes one there on first run; see README.md.
 server:
-  host: "127.0.0.1" # Only this computer can connect; e-AmuseLink accepts no other address, as the protocol is not safe on a network
+  host: "127.0.0.1" # Only this computer can connect; e-AmuseLink accepts IPv4 loopback addresses (127.x.x.x) only, as the protocol is not safe on a network
   port: 80
   services_host: "10.1.1.24" # Used to make URLs for services.get endpoint, include port here if required
   logging: False # No effect: e-AmuseLink never saves request or response contents

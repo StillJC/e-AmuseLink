@@ -4,9 +4,12 @@
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="digest" value="{{.Digest}}">
   <h2>Game service <span class="applies">Used when the game service starts{{if .Running}}: restart it after saving{{end}}</span></h2>
+  <label for="host">Listen address <code>server.host</code></label>
+  <input id="host" name="host" value="{{.Form.Host}}" required spellcheck="false" inputmode="decimal">
+  <p class="hint">An address on this computer only, from 127.0.0.1 to 127.255.255.254; 127.0.0.1 unless you need another. Other machines cannot connect.</p>
   <label for="port">Port <code>server.port</code></label>
   <input id="port" name="port" inputmode="numeric" value="{{.Form.Port}}" required>
-  <p class="hint">Listens on {{.Host}} (this computer only). ArcadeDuck: [ArcadeSystem573] NetworkUnitServer.</p>
+  <p class="hint">ArcadeDuck: [ArcadeSystem573] NetworkUnitServer is this address and port, such as 127.0.0.1:8080.</p>
   <label for="services_host">Address games are told to use <code>server.services_host</code></label>
   <input id="services_host" name="services_host" value="{{.Form.ServicesHost}}" required spellcheck="false">
   <p class="hint">Host name or address, with an optional :port. 192.168.50.1 for ArcadeDuck.</p>
@@ -23,7 +26,6 @@
 
   <h2>Not changed here</h2>
   <dl class="facts">
-    <dt>Listen address</dt><dd>{{.Host}}</dd>
     <dt>Database file</dt><dd>{{.DatabaseFile}} <span class="hint">(in the data folder)</span></dd>
   </dl>
   <p class="hint">Other settings are kept as they are. Saving rewrites only the values that changed and keeps the comments in config.yml.</p>
