@@ -29,6 +29,12 @@ type Config struct {
 		Keepalive string `yaml:"keepalive"`
 	} `yaml:"server"`
 
+	// The browser management interface. A file without this section gets ManagementHost and ManagementPort.
+	Management struct {
+		Host string `yaml:"host"`
+		Port int    `yaml:"port"`
+	} `yaml:"management"`
+
 	Database struct {
 		Driver     string `yaml:"driver"`
 		DataSource string `yaml:"datasource"`
@@ -75,6 +81,11 @@ server:
   # traffic to them: the router always, the other two only while this server accepts connections.
   keepalive: "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"
 
+# The management page in your browser. Like the game service, it is on this computer only.
+management:
+  host: "127.0.0.1"
+  port: 8081
+
 database:
   driver: "sqlite"
   datasource: "server.db" # Inside the data folder
@@ -86,12 +97,31 @@ static:
   expose_folders: false
 `
 
+// The management interface's address when the configuration does not give one.
+const (
+	ManagementHost = "127.0.0.1"
+	ManagementPort = 8081
+)
+
 // Configuration files are small; a larger file is not one.
 const maxConfigBytes = 1 << 20
 
 // Load reads and decodes the configuration file at path. Unknown keys are errors, so that a misspelled key is not
 // silently ignored. Call Validate before use.
 func Load(path string) (*Config, error) {
+	data, err := ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c, err := Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// ReadFile reads a configuration file, refusing one larger than any configuration.
+func ReadFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -105,17 +135,26 @@ func Load(path string) (*Config, error) {
 	if len(data) > maxConfigBytes {
 		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxConfigBytes)
 	}
+	return data, nil
+}
 
+// Parse decodes a configuration file's contents; see Load.
+func Parse(data []byte) (*Config, error) {
 	var c Config
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&c); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("%s is empty", path)
+			return nil, errors.New("the file is empty")
 		}
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, err
 	}
-
+	if c.Management.Host == "" {
+		c.Management.Host = ManagementHost
+	}
+	if c.Management.Port == 0 {
+		c.Management.Port = ManagementPort
+	}
 	return &c, nil
 }
 
@@ -131,6 +170,17 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		bad("server.port %d: must be 1 to 65535", c.Server.Port)
+	}
+	// One address, so that the management page has one origin: its Host check, access links and session cookie
+	// all use 127.0.0.1.
+	if c.Management.Host != ManagementHost {
+		bad("management.host %q: only %s is allowed; the management page is not offered to other machines",
+			c.Management.Host, ManagementHost)
+	}
+	if c.Management.Port < 1 || c.Management.Port > 65535 {
+		bad("management.port %d: must be 1 to 65535", c.Management.Port)
+	} else if c.Management.Port == c.Server.Port && c.Management.Host == c.Server.Host {
+		bad("management.port %d: the game service uses that port; choose another", c.Management.Port)
 	}
 	if err := checkHost(c.Server.ServicesUrl, false); err != nil {
 		bad("server.services_host %q: %v", c.Server.ServicesUrl, err)

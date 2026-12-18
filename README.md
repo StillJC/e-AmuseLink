@@ -20,19 +20,23 @@ e-AmuseLink is an independent arcade preservation project and is not affiliated 
 
 ## Status
 
-Early development. The server runs the eamold game services for GuitarFreaks 8th–11th Mix and DrumMania 7th–10th Mix on this computer only. There is no management interface yet, and the original game protocol is not safe to offer on a network, so e-AmuseLink accepts connections from this computer only.
+Early development. The server runs the eamold game services for GuitarFreaks 8th–11th Mix and DrumMania 7th–10th Mix, with a management page in your browser. The original game protocol is not safe to offer on a network, so both accept connections from this computer only.
 
 ## Running
 
 ```
-e-AmuseLink [--data FOLDER] [--create-database]   run the game service until Ctrl+C
+e-AmuseLink [--data FOLDER] [--create-database]   run the game service and the management page, and open it
+            [--no-browser]                        the same, but only print the management page's link
+            [--headless]                          run the game service only, as before the management page
 e-AmuseLink backup  [--data FOLDER]               write a verified backup into FOLDER/backups
 e-AmuseLink check   [--data FOLDER]               full integrity check and schema identification
 e-AmuseLink restore [--data FOLDER] BACKUP.db     replace the database with a backup
 e-AmuseLink version
 ```
 
-The Windows executable is `e-AmuseLink.exe`; on Linux it is `e-amuselink`.
+The Windows executable is `e-AmuseLink.exe`; on Linux it is `e-amuselink`. Running it with no command starts the game service on `127.0.0.1:8080` and the management page on `http://127.0.0.1:8081`, and opens that page in your default browser; Ctrl+C, or Shut down on the page, ends both.
+
+**Scripts and services:** run with `--headless` to keep the behaviour of earlier versions: no management page, no browser, and an exit if the game service cannot start. Without it, e-AmuseLink now also binds the management port, opens a browser, and keeps running when the game service fails to start, so that the page can show why.
 
 On first run e-AmuseLink makes a `data` folder beside the executable with:
 
@@ -47,11 +51,24 @@ On Windows, a data folder e-AmuseLink makes is readable only by you, SYSTEM and 
 
 `restore` keeps the replaced database in `backups/replaced-<time>/`. If a restore is interrupted, by a crash or power loss, e-AmuseLink will not start, and will not create a new database, until the files in that folder are moved back or a backup is restored; the folder holds a note saying so.
 
+### The management page
+
+The page shows the game service's state, address, uptime and request counts, and has **Start**, **Stop** and **Restart** for the game service; stopping it leaves the page running. **Shut down** (with a confirmation) stops the game service and then e-AmuseLink. If requests are still in progress ten seconds after a stop, the game service accepts no new ones and keeps the database open for them; the page says so, and **Stop** can be used again to wait for them once more.
+
+- **Configuration:** the game service's port, the address games are told to use, the keepalive and ee'mall addresses, and the management page's port. Saving changes only those values in `config.yml`, keeping its comments and layout, and refuses to save over a file changed by something else since the page was loaded. Game settings take effect when the game service is next started; the management port when e-AmuseLink is next started.
+- **Database:** integrity check (with the game service stopped), backups on request, and restore of a backup from the `backups` folder, which needs the game service stopped (the page never stops it for you) and a confirmation for that exact file. There are no uploads, downloads, SQL, deletion or reset.
+- **Cabinets:** the cabinets and emulators that sent requests since e-AmuseLink started, with shortened identities. It is not a list of connections: the original protocol has none.
+- **Logs:** the latest 500 log lines, with a filter. **About:** version, license, source, credits and links.
+
+**Signing in.** When it starts, e-AmuseLink prints an access link on its console, and opens it in your browser. The link signs in one browser once, within five minutes; the sign-in page can print a new one on the console. If no browser can be opened, the console says so and gives the address.
+
+**Security and its limits.** The management page listens on 127.0.0.1 only and is never offered to other machines; its port must be free, or e-AmuseLink does not start. Requests must be addressed to `127.0.0.1:port` (`localhost` is sent there), come from the page itself, and carry the session's form token. The page uses plain HTTP on this computer: it does not protect against programs run by your own Windows or Linux account, which can read the console and the data folder. Browsers send a site's cookies to every port of the same host, so another web server on 127.0.0.1, run by anyone using this computer, would receive the session cookie when your browser visits it; sign out when you are done if others use this computer. Sessions end on sign-out, after two hours unused, after twelve hours, and when e-AmuseLink exits.
+
 ### Moving from eamold
 
 An eamold folder holding `config.yml` and `server.db` can be used directly with `--data`. e-AmuseLink recognizes the database schema of current eamold and of eamold's June 2024 releases, backs the database up, and then records a schema version in it (adding the one table the 2024 releases lack). A database it does not recognize is left untouched and e-AmuseLink explains why. `server.logging` is no longer used: request and response payloads are never written to disk.
 
-Settings eamold accepted that e-AmuseLink refuses: listening on anything other than IPv4 loopback, and databases outside the data folder or in memory.
+Settings eamold accepted that e-AmuseLink refuses: listening on anything other than IPv4 loopback, and databases outside the data folder or in memory. An eamold `config.yml` has no `management` section; e-AmuseLink then uses `127.0.0.1:8081`. Earlier e-AmuseLink versions refuse a `config.yml` that has one.
 
 ## Building
 

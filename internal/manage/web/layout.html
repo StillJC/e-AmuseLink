@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{{.Title}} · e-AmuseLink</title>
+<link rel="icon" href="/static/icon.ico">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/static/logo.png" alt="" width="40" height="40"><span>e-Amuse<b>Link</b></span></a>
+  {{if .Signed}}
+  <nav aria-label="Sections">
+    <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Overview</a>
+    <a href="/config" {{if eq .Nav "config"}}aria-current="page"{{end}}>Configuration</a>
+    <a href="/database" {{if eq .Nav "database"}}aria-current="page"{{end}}>Database</a>
+    <a href="/cabinets" {{if eq .Nav "cabinets"}}aria-current="page"{{end}}>Cabinets</a>
+    <a href="/logs" {{if eq .Nav "logs"}}aria-current="page"{{end}}>Logs</a>
+    <a href="/about" {{if eq .Nav "about"}}aria-current="page"{{end}}>About</a>
+  </nav>
+  <form method="post" action="/logout" class="signout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="quiet">Sign out</button>
+  </form>
+  {{end}}
+</header>
+<main>
+  <h1>{{.Title}}</h1>
+  {{range .Flash}}<p class="flash {{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{.Text}}</p>{{end}}
+  {{template "content" .}}
+</main>
+<footer>
+  e-AmuseLink {{.Version}} · AGPL-3.0-only · <a href="https://github.com/StillJC/e-AmuseLink" rel="noopener noreferrer" target="_blank">Source</a>
+  · Not affiliated with Konami
+</footer>
+</body>
+</html>

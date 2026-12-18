@@ -1,0 +1,898 @@
+package manage
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/StillJC/e-AmuseLink/internal/app"
+	"github.com/StillJC/e-AmuseLink/internal/config"
+	"github.com/StillJC/e-AmuseLink/internal/database"
+)
+
+//go:embed web
+var web embed.FS
+
+// Links on the About page. They are followed only when the person using the page clicks them; nothing is fetched.
+const (
+	repositoryURL = "https://github.com/StillJC/e-AmuseLink"
+	discordURL    = "https://discord.gg/e3ADpmY54f"
+	eamoldURL     = "https://github.com/987123879113/eamold"
+)
+
+var pageNames = []string{"login", "overview", "config", "database", "restore", "cabinets", "logs", "about", "text",
+	"shutdown", "stopped"}
+
+func parsePages() (map[string]*template.Template, error) {
+	funcs := template.FuncMap{
+		"clock":    func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
+		"duration": duration,
+		"size":     size,
+	}
+	pages := map[string]*template.Template{}
+	for _, name := range pageNames {
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(web, "web/layout.html", "web/"+name+".html")
+		if err != nil {
+			return nil, err
+		}
+		pages[name] = t
+	}
+	return pages, nil
+}
+
+// view is what every page's template gets.
+type view struct {
+	Title   string
+	Nav     string // the navigation entry to mark, "" for none
+	Signed  bool
+	CSRF    string
+	Flash   []flash
+	Version string
+	Data    any
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, name string, v view) {
+	v.Version = s.app.Status().Version
+	var b bytes.Buffer
+	if err := s.pages[name].Execute(&b, v); err != nil {
+		s.log.Printf("management page %s: %v", name, err)
+		http.Error(w, "The page could not be shown; see the log.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	w.Write(b.Bytes())
+}
+
+func (s *Server) signed(r request, title, nav string, data any) view {
+	return view{Title: title, Nav: nav, Signed: true, CSRF: r.csrf, Flash: r.flash, Data: data}
+}
+
+// Static files: the embedded stylesheet and script, and the logo and icon from Assets. The types are set here
+// rather than taken from the system's table, which on Windows can map .js to text/plain.
+var staticTypes = map[string]string{
+	".css": "text/css; charset=utf-8",
+	".js":  "text/javascript; charset=utf-8",
+	".png": "image/png",
+	".ico": "image/x-icon",
+}
+
+var loaded = time.Now()
+
+func (s *Server) staticFiles(static fs.FS) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Path
+		switch name {
+		case "logo.png", "icon.ico":
+			s.serveAsset(w, r, name)
+			return
+		}
+		data, err := fs.ReadFile(static, name)
+		if err != nil || strings.Contains(name, "/") || staticTypes[path.Ext(name)] == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", staticTypes[path.Ext(name)])
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(w, r, name, loaded, bytes.NewReader(data))
+	})
+}
+
+func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, name string) {
+	data := s.assets.Logo
+	if name == "icon.ico" {
+		data = s.assets.Icon
+	}
+	if len(data) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", staticTypes[path.Ext(name)])
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeContent(w, r, name, loaded, bytes.NewReader(data))
+}
+
+// Sign-in.
+
+var loginNotes = map[string]string{
+	"sent": "A new access link is in the e-AmuseLink window.",
+	"out":  "You have signed out.",
+}
+
+func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.auth.use(s.sessionID(r)); ok {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	var notes []flash
+	if n := loginNotes[r.URL.Query().Get("note")]; n != "" {
+		notes = append(notes, flash{"ok", n})
+	}
+	s.render(w, http.StatusOK, "login", view{Title: "Sign in", Flash: notes})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		http.Error(w, "Refused: this request did not come from the e-AmuseLink management page.", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Refused: the form could not be read.", http.StatusBadRequest)
+		return
+	}
+	id, ok := s.auth.redeem(r.PostForm.Get("code"))
+	if !ok {
+		s.log.Printf("management page: sign-in refused (access code wrong, already used or expired)")
+		s.render(w, http.StatusUnauthorized, "login", view{Title: "Sign in", Flash: []flash{{"error",
+			"That access link is wrong, already used or expired. Use the newest link in the e-AmuseLink window, " +
+				"or get a new one below."}}})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: id, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode})
+	s.log.Printf("management page: signed in")
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// newLink prints a new access link on the console, at most once every 10 seconds.
+func (s *Server) newLink(w http.ResponseWriter, r *http.Request) {
+	if !s.sameOrigin(r) {
+		http.Error(w, "Refused: this request did not come from the e-AmuseLink management page.", http.StatusForbidden)
+		return
+	}
+	s.linkMu.Lock()
+	now := s.now()
+	if now.Sub(s.lastLink) >= 10*time.Second {
+		s.lastLink = now
+		s.PrintAccessLink()
+	}
+	s.linkMu.Unlock()
+	http.Redirect(w, r, "/login?note=sent", http.StatusSeeOther)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	s.auth.end(id)
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode})
+	return "/login?note=out"
+}
+
+// Overview and status.
+
+type statusView struct {
+	State        string   `json:"state"`
+	StateText    string   `json:"stateText"`
+	Address      string   `json:"address"`
+	ServicesHost string   `json:"servicesHost"`
+	Uptime       string   `json:"uptime"`
+	Requests     string   `json:"requests"`
+	Failures     string   `json:"failures"`
+	Cabinets     string   `json:"cabinets"`
+	Schema       string   `json:"schema"`
+	Busy         string   `json:"busy"`
+	Warnings     []string `json:"warnings"`
+	CanStart     bool     `json:"canStart"`
+	CanStop      bool     `json:"canStop"`
+	CanRestart   bool     `json:"canRestart"`
+}
+
+var stateText = map[app.State]string{
+	app.Stopped:  "Stopped",
+	app.Starting: "Starting",
+	app.Running:  "Running",
+	app.Stopping: "Stopping",
+	app.Failed:   "Failed",
+}
+
+func (s *Server) status() statusView {
+	st := s.app.Status()
+	busy, _ := s.operation.Load().(string)
+	v := statusView{
+		State:        string(st.State),
+		StateText:    stateText[st.State],
+		Address:      st.Address,
+		ServicesHost: st.ServicesHost,
+		Requests:     itoa(st.Requests),
+		Failures:     itoa(st.Failures),
+		Cabinets:     strconv.Itoa(len(st.Cabinets)),
+		Busy:         busy,
+		Warnings:     []string{},
+	}
+	cfg, cfgErr := s.app.Config()
+	if st.State != app.Running {
+		v.ServicesHost = ""
+		if cfgErr == nil {
+			v.Address = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Settings.Port)) + " (when started)"
+			v.ServicesHost = cfg.Settings.ServicesHost
+		}
+	}
+	if st.State == app.Running {
+		v.Uptime = duration(s.now().Sub(st.StartedAt))
+		v.Schema = strconv.Itoa(st.SchemaVersion)
+	} else if c := s.lastCheck.Load(); c != nil && c.Schema != "" {
+		v.Schema = c.Schema + " (at the check, " + c.At.Format("15:04") + ")"
+	} else {
+		v.Schema = "read when the game service starts"
+	}
+	idle := busy == "" && !s.closing.Load()
+	if s.closing.Load() {
+		v.Busy = "shutting down e-AmuseLink"
+	}
+	v.CanStart = idle && st.State == app.Stopped
+	// Stopping with nothing running here: a stop's wait for requests in progress ended (app.Stop); stopping again
+	// waits again.
+	v.CanStop = idle && (st.State == app.Running || st.State == app.Failed || st.State == app.Stopping)
+	v.CanRestart = idle && st.State == app.Running
+
+	switch {
+	case st.State == app.Stopping && idle:
+		v.Warnings = append(v.Warnings, "The game service accepts no new requests, but some were still in progress "+
+			"when the stop's wait ended, so the database stays open for them. Use Stop again to wait for them once "+
+			"more.")
+	case st.State == app.Failed:
+		v.Warnings = append(v.Warnings, "The game service stopped unexpectedly: "+st.LastError+
+			". Stop it to release the database, then start it again.")
+	case st.State == app.Stopped && st.LastError != "":
+		v.Warnings = append(v.Warnings, "The game service did not start or stop cleanly: "+st.LastError)
+	}
+	if cfgErr != nil {
+		v.Warnings = append(v.Warnings, "config.yml cannot be used: "+cfgErr.Error())
+	} else if st.State == app.Running && st.ConfigDigest != "" && cfg.Digest != st.ConfigDigest {
+		v.Warnings = append(v.Warnings, "config.yml has changed since the game service started. Restart the game "+
+			"service to use the new settings.")
+	}
+	if len(s.app.InterruptedRestores()) > 0 {
+		v.Warnings = append(v.Warnings, "A database restore was interrupted. See the Database page before starting "+
+			"the game service.")
+	}
+	if st.LogError != "" {
+		v.Warnings = append(v.Warnings, "The log file cannot be written: "+st.LogError)
+	}
+	return v
+}
+
+type overviewData struct {
+	Status     statusView
+	Version    string
+	DataDir    string
+	Management string
+	Opened     time.Time
+}
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request, req request) {
+	st := s.app.Status()
+	s.render(w, http.StatusOK, "overview", s.signed(req, "Overview", "overview", overviewData{
+		Status:     s.status(),
+		Version:    st.Version,
+		DataDir:    st.DataDir,
+		Management: s.Address(),
+		Opened:     st.OpenedAt,
+	}))
+}
+
+func (s *Server) statusJSON(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s.status())
+}
+
+// Game service control.
+
+// The pages an action may return to.
+func back(r *http.Request) string {
+	switch b := r.PostForm.Get("back"); b {
+	case "/", "/database", "/config":
+		return b
+	}
+	return "/"
+}
+
+func (s *Server) startService(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	if !s.run("starting the game service", func() { s.start(r, id) }) {
+		s.auth.addFlash(id, flash{"error", s.busyMessage()})
+	}
+	return back(r)
+}
+
+func (s *Server) start(r *http.Request, id string) {
+	ctx, cancel := operationContext(r, time.Minute)
+	defer cancel()
+	s.log.Printf("management page: start requested")
+	if err := s.app.Start(ctx); err != nil {
+		s.auth.addFlash(id, flash{"error", "The game service did not start: " + err.Error()})
+		return
+	}
+	s.auth.addFlash(id, flash{"ok", "The game service is running on " + s.app.Status().Address + "."})
+}
+
+func (s *Server) stopService(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	if !s.run("stopping the game service", func() { s.stop(r, id) }) {
+		s.auth.addFlash(id, flash{"error", s.busyMessage()})
+	}
+	return back(r)
+}
+
+func (s *Server) stop(r *http.Request, id string) bool {
+	ctx, cancel := operationContext(r, stopTime)
+	defer cancel()
+	s.log.Printf("management page: stop requested")
+	if err := s.app.Stop(ctx); err != nil {
+		s.auth.addFlash(id, flash{"error", stopFailure(err)})
+		return false
+	}
+	s.auth.addFlash(id, flash{"ok", "The game service is stopped. The management page keeps running."})
+	return true
+}
+
+// stopTime is how long a stop from the page waits for requests in progress.
+var stopTime = 10 * time.Second
+
+func stopFailure(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("Requests were still in progress after %v. The game service accepts no new ones, and "+
+			"the database stays open for those in progress. Use Stop again to wait for them once more.", stopTime)
+	}
+	return "The game service did not stop: " + err.Error()
+}
+
+func (s *Server) restartService(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	ok := s.run("restarting the game service", func() {
+		if s.stop(r, id) {
+			s.start(r, id)
+		}
+	})
+	if !ok {
+		s.auth.addFlash(id, flash{"error", s.busyMessage()})
+	}
+	return back(r)
+}
+
+func (s *Server) shutdownPage(w http.ResponseWriter, r *http.Request, req request) {
+	s.render(w, http.StatusOK, "shutdown", s.signed(req, "Shut down", "", s.status()))
+}
+
+func (s *Server) shutdownApp(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	if r.PostForm.Get("confirm") != "shutdown" {
+		return "/shutdown"
+	}
+	// As an operation of this page, so that it does not overlap a backup, check, restore or configuration change,
+	// and nothing starts after it. The game service is stopped here, where its outcome can be shown; the rest (this
+	// listener, then the data folder) is released by the process as it exits, after this page has been answered.
+	var stopErr error
+	ok := s.run("shutting down e-AmuseLink", func() {
+		s.log.Printf("management page: shutdown requested")
+		ctx, cancel := operationContext(r, stopTime)
+		defer cancel()
+		if stopErr = s.app.Stop(ctx); stopErr == nil {
+			s.closing.Store(true)
+		}
+	})
+	switch {
+	case !ok:
+		s.auth.addFlash(id, flash{"error", "Nothing was shut down. " + s.busyMessage()})
+		return "/"
+	case stopErr != nil:
+		s.auth.addFlash(id, flash{"error", "Nothing was shut down. " + stopFailure(stopErr)})
+		return "/"
+	}
+	s.auth.end(id)
+	s.render(w, http.StatusOK, "stopped", view{Title: "Shut down"})
+	s.shutdown()
+	return ""
+}
+
+// Configuration.
+
+type configForm struct {
+	Port, ServicesHost, Keepalive, ShopServer, ManagementPort string
+}
+
+type configData struct {
+	Form         configForm
+	Digest       string
+	Host         string
+	DatabaseFile string
+	Management   string // the address the running page is on
+	Errors       []string
+	Running      bool
+}
+
+func formOf(c config.Settings) configForm {
+	return configForm{
+		Port:           strconv.Itoa(c.Port),
+		ServicesHost:   c.ServicesHost,
+		Keepalive:      c.Keepalive,
+		ShopServer:     c.ShopServer,
+		ManagementPort: strconv.Itoa(c.ManagementPort),
+	}
+}
+
+func (s *Server) configData(form *configForm) (configData, error) {
+	c, err := s.app.Config()
+	if err != nil {
+		return configData{}, err
+	}
+	d := configData{Form: formOf(c.Settings), Digest: c.Digest, Host: c.Host, DatabaseFile: c.DatabaseFile,
+		Management: s.Address(), Running: s.app.Status().State == app.Running}
+	if form != nil {
+		d.Form = *form
+	}
+	return d, nil
+}
+
+func (s *Server) configPage(w http.ResponseWriter, r *http.Request, req request) {
+	d, err := s.configData(nil)
+	if err != nil {
+		req.flash = append(req.flash, flash{"error", "config.yml cannot be read: " + err.Error() +
+			". Correct it in a text editor; it is in the data folder."})
+		s.render(w, http.StatusOK, "config", s.signed(req, "Configuration", "config", nil))
+		return
+	}
+	s.render(w, http.StatusOK, "config", s.signed(req, "Configuration", "config", d))
+}
+
+func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	f := configForm{
+		Port:           strings.TrimSpace(r.PostForm.Get("port")),
+		ServicesHost:   strings.TrimSpace(r.PostForm.Get("services_host")),
+		Keepalive:      strings.TrimSpace(r.PostForm.Get("keepalive")),
+		ShopServer:     strings.TrimSpace(r.PostForm.Get("shop_server")),
+		ManagementPort: strings.TrimSpace(r.PostForm.Get("management_port")),
+	}
+	var problems []string
+	number := func(label, text string) int {
+		n, err := strconv.Atoi(text)
+		if err != nil {
+			problems = append(problems, label+": enter a whole number from 1 to 65535.")
+		}
+		return n
+	}
+	settings := config.Settings{
+		Port:           number("Game service port", f.Port),
+		ServicesHost:   f.ServicesHost,
+		Keepalive:      f.Keepalive,
+		ShopServer:     f.ShopServer,
+		ManagementPort: number("Management page port", f.ManagementPort),
+	}
+
+	var changed []string
+	var err error
+	if len(problems) == 0 {
+		if !s.run("saving the configuration", func() {
+			changed, err = s.app.UpdateSettings(r.PostForm.Get("digest"), settings)
+		}) {
+			s.auth.addFlash(id, flash{"error", s.busyMessage()})
+			return "/config"
+		}
+		if err != nil {
+			problems = append(problems, strings.Split(strings.TrimPrefix(err.Error(), "invalid configuration:\n"), "\n")...)
+		}
+	}
+	if len(problems) > 0 {
+		form := &f
+		if errors.Is(err, app.ErrConfigChanged) {
+			form = nil // show what the file now says
+			problems = []string{"config.yml was changed outside the management page after this page was loaded. " +
+				"Nothing was saved; the form now shows the file's current settings."}
+		}
+		d, rerr := s.configData(form)
+		if rerr != nil {
+			s.auth.addFlash(id, flash{"error", "config.yml cannot be read: " + rerr.Error()})
+			return "/config"
+		}
+		if form != nil {
+			// The submitted values stay tied to the file they were made from: with the file's current digest, the
+			// next submission could overwrite a change made since without noticing it.
+			d.Digest = r.PostForm.Get("digest")
+		}
+		for i := range problems {
+			problems[i] = strings.TrimSpace(problems[i])
+		}
+		d.Errors = problems
+		s.render(w, http.StatusUnprocessableEntity, "config", s.signed(req, "Configuration", "config", d))
+		return ""
+	}
+
+	if len(changed) == 0 {
+		s.auth.addFlash(id, flash{"ok", "Nothing changed."})
+		return "/config"
+	}
+	note := "Saved " + strings.Join(changed, ", ") + "."
+	for _, k := range changed {
+		if k == "management.port" {
+			note += " The management page moves to the new port when e-AmuseLink is next started."
+			break
+		}
+	}
+	if len(changed) > 1 || changed[0] != "management.port" {
+		if s.app.Status().State == app.Running {
+			note += " Restart the game service to use the game settings."
+		} else {
+			note += " The game settings are used when the game service starts."
+		}
+	}
+	s.auth.addFlash(id, flash{"ok", note})
+	return "/config"
+}
+
+// Database.
+
+type checkResult struct {
+	At     time.Time
+	OK     bool
+	Text   string
+	Schema string
+}
+
+type backupView struct {
+	Name     string
+	Size     string
+	Modified time.Time
+}
+
+type databaseData struct {
+	Running     bool
+	Path        string
+	Size        string
+	Schema      string
+	LastCheck   *checkResult
+	Backups     []backupView
+	BackupsDir  string
+	Interrupted []string
+	Problem     string
+}
+
+func (s *Server) databasePage(w http.ResponseWriter, r *http.Request, req request) {
+	st := s.app.Status()
+	d := databaseData{Running: st.State == app.Running, LastCheck: s.lastCheck.Load(),
+		BackupsDir: filepath.Join(st.DataDir, "backups"), Interrupted: s.app.InterruptedRestores()}
+	d.Schema = s.status().Schema
+	if p, err := s.app.DatabasePath(); err != nil {
+		d.Problem = "config.yml cannot be used: " + err.Error()
+	} else {
+		d.Path = p
+		if info, err := os.Stat(p); err == nil {
+			d.Size = size(info.Size())
+		} else {
+			d.Size = "no file yet"
+		}
+	}
+	backups, err := s.app.Backups()
+	if err != nil {
+		req.flash = append(req.flash, flash{"error", "The backups folder cannot be read: " + err.Error()})
+	}
+	for _, b := range backups {
+		d.Backups = append(d.Backups, backupView{Name: b.Name, Size: size(b.Size), Modified: b.Modified})
+	}
+	s.render(w, http.StatusOK, "database", s.signed(req, "Database", "database", d))
+}
+
+func (s *Server) backup(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	ok := s.run("writing a backup", func() {
+		ctx, cancel := operationContext(r, 10*time.Minute)
+		defer cancel()
+		s.log.Printf("management page: backup requested")
+		p, err := s.app.Backup(ctx)
+		if err != nil {
+			s.auth.addFlash(id, flash{"error", "No backup was written: " + err.Error()})
+			return
+		}
+		s.auth.addFlash(id, flash{"ok", "Backup written and verified: " + filepath.Base(p) + "."})
+	})
+	if !ok {
+		s.auth.addFlash(id, flash{"error", s.busyMessage()})
+	}
+	return "/database"
+}
+
+func (s *Server) check(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	ok := s.run("checking the database", func() {
+		ctx, cancel := operationContext(r, 10*time.Minute)
+		defer cancel()
+		s.log.Printf("management page: integrity check requested")
+		res, err := s.app.Check(ctx)
+		if err != nil {
+			s.auth.addFlash(id, flash{"error", "The check did not run: " + err.Error()})
+			return
+		}
+		c := &checkResult{At: s.now(), OK: res.Integrity == nil}
+		c.Schema = fmt.Sprintf("%s, version %d", res.Classification.Kind, res.Classification.UserVersion)
+		if c.OK {
+			c.Text = "Integrity ok. Schema: " + c.Schema + "."
+		} else {
+			c.Text = "Integrity problem: " + res.Integrity.Error()
+		}
+		switch res.Classification.Kind {
+		case database.KindCurrent, database.KindLegacyCurrent, database.KindLegacyRelease2024:
+		default:
+			c.OK = false
+			c.Text += " This schema is not one e-AmuseLink can use."
+		}
+		s.lastCheck.Store(c)
+		kind := "ok"
+		if !c.OK {
+			kind = "error"
+		}
+		s.auth.addFlash(id, flash{kind, c.Text})
+	})
+	if !ok {
+		s.auth.addFlash(id, flash{"error", s.busyMessage()})
+	}
+	return "/database"
+}
+
+type restoreData struct {
+	Backup      backupView
+	Fingerprint string // what the confirmation is for: the restore is refused if the file has changed since
+	Running     bool
+	Path        string
+}
+
+func (s *Server) restorePage(w http.ResponseWriter, r *http.Request, req request) {
+	b, err := s.app.BackupInfo(r.URL.Query().Get("name"))
+	if err != nil {
+		s.auth.addFlash(req.session, flash{"error", "That backup is not in the backups folder."})
+		http.Redirect(w, r, "/database", http.StatusSeeOther)
+		return
+	}
+	p, _ := s.app.DatabasePath()
+	s.render(w, http.StatusOK, "restore", s.signed(req, "Restore a backup", "database", restoreData{
+		Backup:      backupView{Name: b.Name, Size: size(b.Size), Modified: b.Modified},
+		Fingerprint: b.Fingerprint,
+		Running:     s.app.Status().State != app.Stopped,
+		Path:        p,
+	}))
+}
+
+func (s *Server) restore(w http.ResponseWriter, r *http.Request, req request) string {
+	id := req.session
+	name := r.PostForm.Get("name")
+	if r.PostForm.Get("confirm") != "replace" {
+		s.auth.addFlash(id, flash{"error", "Nothing was restored: tick the box to confirm that the current database " +
+			"is to be replaced."})
+		return "/database/restore?name=" + url.QueryEscape(name)
+	}
+	back := "/database"
+	ok := s.run("restoring a backup", func() {
+		ctx, cancel := operationContext(r, 10*time.Minute)
+		defer cancel()
+		s.log.Printf("management page: restore requested")
+		kept, err := s.app.RestoreBackup(ctx, name, r.PostForm.Get("fingerprint"))
+		switch {
+		case errors.Is(err, app.ErrNoSuchBackup):
+			s.auth.addFlash(id, flash{"error", "Nothing was restored: that backup is not in the backups folder."})
+		case errors.Is(err, app.ErrBackupChanged):
+			s.auth.addFlash(id, flash{"error", "Nothing was restored: the backup file has changed since this page " +
+				"was shown. Check the details below and confirm again."})
+			back = "/database/restore?name=" + url.QueryEscape(name)
+		case err != nil:
+			s.auth.addFlash(id, flash{"error", "Nothing was restored: " + err.Error()})
+		case kept != "":
+			s.auth.addFlash(id, flash{"ok", "Restored " + name + ". The database it replaced is kept in " + kept + "."})
+		default:
+			s.auth.addFlash(id, flash{"ok", "Restored " + name + "."})
+		}
+	})
+	if !ok {
+		s.auth.addFlash(id, flash{"error", s.busyMessage()})
+	}
+	return back
+}
+
+// Cabinets.
+
+// Games by model code, and specification where one code has two games: the services that answer them, named as in
+// eamold's list of supported games.
+var games = map[string]string{
+	"C07:A": "DrumMania 7th Mix",
+	"C07:B": "DrumMania 7th Mix Power-Up Version",
+	"C08:A": "GuitarFreaks 8th Mix",
+	"C08:B": "GuitarFreaks 8th Mix Power-Up Version",
+	"C38":   "DrumMania 8th Mix",
+	"C39":   "GuitarFreaks 9th Mix",
+	"D09":   "DrumMania 9th Mix",
+	"D10":   "GuitarFreaks 10th Mix",
+	"D39":   "GuitarFreaks 11th Mix",
+	"D40":   "DrumMania 10th Mix",
+}
+
+func gameName(model string) string {
+	f := strings.Split(model, ":")
+	if len(f) >= 3 {
+		if g := games[f[0]+":"+f[2]]; g != "" {
+			return g
+		}
+	}
+	if g := games[f[0]]; g != "" {
+		return g
+	}
+	return "Not a game e-AmuseLink serves"
+}
+
+// maskSourceID shows enough of a PCBID to tell cabinets apart: the first and last four digits.
+func maskSourceID(id string) string {
+	if len(id) != 20 {
+		return "not a PCBID"
+	}
+	return id[:4] + "…" + id[16:]
+}
+
+type cabinetView struct {
+	Game, Model, Cabinet, LastCall string
+	FirstSeen, LastSeen            time.Time
+	Ago                            string
+	Requests, Failures             uint64
+}
+
+func (s *Server) cabinetsPage(w http.ResponseWriter, r *http.Request, req request) {
+	var rows []cabinetView
+	now := s.now()
+	for _, c := range s.app.Status().Cabinets {
+		rows = append(rows, cabinetView{Game: gameName(c.Model), Model: c.Model, Cabinet: maskSourceID(c.SourceID),
+			LastCall: c.LastCall, FirstSeen: c.FirstSeen, LastSeen: c.LastSeen, Ago: duration(now.Sub(c.LastSeen)),
+			Requests: c.Requests, Failures: c.Failures})
+	}
+	s.render(w, http.StatusOK, "cabinets", s.signed(req, "Cabinets", "cabinets", rows))
+}
+
+// Logs.
+
+type logsData struct {
+	Query    string
+	Problems bool
+	Lines    []string
+	Total    int
+}
+
+func (s *Server) logLines(r *http.Request) logsData {
+	q := r.URL.Query().Get("q")
+	if len(q) > 100 {
+		q = q[:100]
+	}
+	d := logsData{Query: q, Problems: r.URL.Query().Get("level") == "problems", Lines: []string{}}
+	all := s.app.RecentLogs()
+	d.Total = len(all)
+	lq := strings.ToLower(q)
+	for _, l := range all {
+		l = readable(l)
+		low := strings.ToLower(l)
+		if lq != "" && !strings.Contains(low, lq) {
+			continue
+		}
+		if d.Problems && !problem(low) {
+			continue
+		}
+		d.Lines = append(d.Lines, l)
+	}
+	return d
+}
+
+func problem(low string) bool {
+	for _, w := range []string{"error", "warn", "fail", "refused", "rejected", "panic", "cannot"} {
+		if strings.Contains(low, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// readable rewrites the JSON lines of the services' logger as "time LEVEL message", like the other lines.
+func readable(line string) string {
+	if !strings.HasPrefix(line, `{"time":`) {
+		return line
+	}
+	var e struct{ Time, Level, Message string }
+	if json.Unmarshal([]byte(line), &e) != nil {
+		return line
+	}
+	if t, err := time.Parse(time.RFC3339Nano, e.Time); err == nil {
+		e.Time = t.Format("2006/01/02 15:04:05")
+	}
+	return e.Time + " " + e.Level + " " + e.Message
+}
+
+func (s *Server) logsPage(w http.ResponseWriter, r *http.Request, req request) {
+	s.render(w, http.StatusOK, "logs", s.signed(req, "Logs", "logs", s.logLines(r)))
+}
+
+func (s *Server) logsJSON(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s.logLines(r))
+}
+
+// About.
+
+type aboutData struct {
+	Version, Repository, Discord, Eamold, Source string
+}
+
+func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request, req request) {
+	v := s.app.Status().Version
+	source := repositoryURL
+	if i := strings.Index(v, "("); i >= 0 {
+		rev := strings.TrimSuffix(v[i+1:], ")")
+		if !strings.HasSuffix(rev, "+modified") {
+			source = repositoryURL + "/tree/" + rev
+		}
+	}
+	s.render(w, http.StatusOK, "about", s.signed(req, "About", "about", aboutData{
+		Version: v, Repository: repositoryURL, Discord: discordURL, Eamold: eamoldURL, Source: source}))
+}
+
+func (s *Server) textPage(text func() string) func(http.ResponseWriter, *http.Request, request) {
+	return func(w http.ResponseWriter, r *http.Request, req request) {
+		title := "Third-party notices"
+		if strings.HasSuffix(r.URL.Path, "license") {
+			title = "License"
+		}
+		s.render(w, http.StatusOK, "text", s.signed(req, title, "about", text()))
+	}
+}
+
+// Formatting.
+
+func duration(d time.Duration) string {
+	d = d.Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min %d s", int(d.Minutes()), int(d.Seconds())%60)
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h %d min", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%d days %d h", int(d.Hours())/24, int(d.Hours())%24)
+}
+
+func size(n int64) string {
+	switch {
+	case n < 1<<10:
+		return fmt.Sprintf("%d bytes", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	case n < 1<<30:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30))
+}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,5 +95,132 @@ func TestUnknownKeyAndEmptyFile(t *testing.T) {
 	}
 	if _, err := load(t, ""); err == nil {
 		t.Fatal("empty file accepted")
+	}
+}
+
+// A file without a management section, such as eamold's, gets the default management address.
+func TestManagementDefaults(t *testing.T) {
+	c, err := Load(filepath.Join("..", "..", "config.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Management.Host != "127.0.0.1" || c.Management.Port != 8081 {
+		t.Fatalf("%+v", c.Management)
+	}
+}
+
+func TestManagementAddressMustBeLoopback(t *testing.T) {
+	for _, bad := range [][2]string{
+		{`host: "127.0.0.1"
+  port: 8081`, `host: "0.0.0.0"
+  port: 8081`},
+		{`host: "127.0.0.1"
+  port: 8081`, `host: "192.168.1.10"
+  port: 8081`},
+		{`host: "127.0.0.1"
+  port: 8081`, `host: "::1"
+  port: 8081`},
+		// Loopback, but not the management page's one origin.
+		{`host: "127.0.0.1"
+  port: 8081`, `host: "127.0.0.2"
+  port: 8081`},
+		{`host: "127.0.0.1"
+  port: 8081`, `host: "localhost"
+  port: 8081`},
+		{"port: 8081", "port: 70000"},
+		{"port: 8081", "port: 8080"},
+	} {
+		text := strings.Replace(Default, bad[0], bad[1], 1)
+		if text == Default {
+			t.Fatalf("%q not in the default configuration", bad[0])
+		}
+		c, err := load(t, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Validate(); err == nil || !strings.Contains(err.Error(), "management.") {
+			t.Errorf("%q: %v", bad[1], err)
+		}
+	}
+}
+
+func settingsOf(t *testing.T, data []byte) Settings {
+	t.Helper()
+	c, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Settings()
+}
+
+// Edit changes the values and nothing else, in both line-ending styles.
+func TestEditKeepsTheRestOfTheFile(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		data := []byte(strings.ReplaceAll(Default, "\n", newline))
+		s := settingsOf(t, data)
+		s.Port, s.ServicesHost, s.Keepalive, s.ShopServer, s.ManagementPort = 9000, "10.0.0.5:80", `a"b\c #d: e`, "", 9001
+		out, err := Edit(data, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := settingsOf(t, out); got != s {
+			t.Fatalf("got %+v, want %+v", got, s)
+		}
+		want := string(data)
+		for _, r := range [][2]string{
+			{"port: 8080 #", "port: 9000 #"},
+			{`services_host: "192.168.50.1"`, `services_host: "10.0.0.5:80"`},
+			{`keepalive: "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"`, `keepalive: "a\"b\\c #d: e"`},
+			{`server_addr: "192.168.50.1"`, `server_addr: ""`},
+			{"port: 8081", "port: 9001"},
+		} {
+			want = strings.Replace(want, r[0], r[1], 1)
+		}
+		if string(out) != want {
+			t.Fatalf("edited file:\n%s", out)
+		}
+	}
+}
+
+// Keys and sections the file lacks are added; empty optional values are not.
+func TestEditAddsMissingKeys(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "config.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := settingsOf(t, data)
+	s.ManagementPort = 9001
+	out, err := Edit(data, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(out, data) || !strings.Contains(string(out[len(data):]), "management:") {
+		t.Fatalf("edited file:\n%s", out)
+	}
+	if got := settingsOf(t, out); got != s {
+		t.Fatalf("got %+v", got)
+	}
+
+	s.Keepalive = "pa=1"
+	out, err = Edit(data, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsOf(t, out); got != s {
+		t.Fatalf("keepalive added: %+v", got)
+	}
+}
+
+func TestEditRefusesWhatItCannotEditInPlace(t *testing.T) {
+	for _, text := range []string{
+		"server: {host: \"127.0.0.1\", port: 8080, services_host: \"x\"}\ndatabase: {driver: sqlite, datasource: server.db}\n",
+		strings.Replace(Default, `services_host: "192.168.50.1"`, "services_host: >-\n    192.168.50.1", 1),
+	} {
+		data := []byte(text)
+		s := settingsOf(t, data)
+		s.Port, s.ServicesHost = 9000, "changed"
+		if out, err := Edit(data, s); err == nil {
+			t.Errorf("edited:\n%s", out)
+		}
 	}
 }

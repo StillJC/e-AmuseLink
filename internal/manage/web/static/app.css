@@ -1,0 +1,120 @@
+/* e-AmuseLink management page. Colours from the logo: cyan to magenta on near-black. */
+:root {
+  --bg: #0b0b12; --panel: #151520; --panel2: #1c1c2a; --line: #2c2c40;
+  --text: #ecebf5; --muted: #a3a2bb; --cyan: #22d3ee; --magenta: #f02ee0;
+  --ok: #34d399; --warn: #fbbf24; --bad: #fb7185;
+  --radius: 10px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { font-size: 16px; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  min-height: 100vh; display: flex; flex-direction: column;
+}
+a { color: var(--cyan); }
+a:hover { color: #67e8f9; }
+code, .path, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: .9em; }
+.path { overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+.top {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem;
+  padding: .6rem 1.25rem; background: var(--panel);
+  border-bottom: 2px solid transparent;
+  border-image: linear-gradient(90deg, var(--cyan), var(--magenta)) 1;
+}
+.brand { display: flex; align-items: center; gap: .6rem; text-decoration: none; color: var(--text); font-weight: 700; font-size: 1.2rem; font-style: italic; }
+.brand b { color: var(--magenta); }
+.brand img { border-radius: 8px; object-fit: contain; }
+nav { display: flex; flex-wrap: wrap; gap: .25rem; flex: 1; }
+nav a { color: var(--muted); text-decoration: none; padding: .4rem .7rem; border-radius: 6px; }
+nav a:hover { color: var(--text); background: var(--panel2); }
+nav a[aria-current="page"] { color: var(--text); background: var(--panel2); box-shadow: inset 0 -2px 0 var(--cyan); }
+.signout { margin: 0; }
+
+main { width: 100%; max-width: 1100px; margin: 0 auto; padding: 1.25rem; flex: 1; }
+h1 { font-size: 1.6rem; margin: .25rem 0 1rem; }
+h2 { font-size: 1.15rem; margin: 1.25rem 0 .6rem; }
+.card h2:first-child, .card > h2:first-of-type { margin-top: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; margin-bottom: 1.25rem; }
+.narrow { max-width: 42rem; }
+.hint { color: var(--muted); font-size: .9rem; }
+footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1rem; border-top: 1px solid var(--line); }
+
+.flash { padding: .7rem 1rem; border-radius: 8px; border: 1px solid; margin: 0 0 1rem; }
+.flash p { margin: 0 0 .3rem; }
+.flash ul { margin: .2rem 0 0; padding-left: 1.2rem; }
+.flash.ok { border-color: #1f6b52; background: #0f2a22; }
+.flash.error { border-color: #8a2f43; background: #2c1219; }
+
+.state-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.badge { display: inline-block; font-weight: 700; font-size: 1.1rem; padding: .3rem .9rem; border-radius: 999px; border: 2px solid; }
+.badge::before { content: "●"; margin-right: .45rem; }
+.state-running { color: var(--ok); border-color: var(--ok); }
+.state-starting, .state-stopping { color: var(--warn); border-color: var(--warn); }
+.state-stopped { color: var(--muted); border-color: var(--muted); }
+.state-failed { color: var(--bad); border-color: var(--bad); }
+.busy { color: var(--warn); }
+.warnings { list-style: none; padding: 0; margin: 0 0 .75rem; }
+.warnings li { padding: .55rem .8rem; margin-bottom: .4rem; border-left: 3px solid var(--warn); background: #2a220e; border-radius: 4px; }
+.warnings:empty { display: none; }
+
+.facts { display: grid; grid-template-columns: minmax(10rem, max-content) 1fr; gap: .35rem 1.25rem; margin: 0 0 1rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; }
+
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; margin: .5rem 0; }
+.actions form { margin: 0; }
+button, .button {
+  font: inherit; font-weight: 600; cursor: pointer; display: inline-block; text-decoration: none;
+  padding: .55rem 1.1rem; border-radius: 8px; border: 1px solid var(--cyan);
+  background: linear-gradient(180deg, #0e3a44, #0b2a33); color: var(--text);
+  min-height: 2.6rem;
+}
+button:hover, .button:hover { border-color: #67e8f9; color: var(--text); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.quiet, .button.quiet { background: transparent; border-color: var(--line); color: var(--muted); font-weight: 500; }
+button.quiet:hover, .button.quiet:hover { color: var(--text); border-color: var(--muted); }
+button.danger, .button.danger { border-color: var(--magenta); background: linear-gradient(180deg, #45103f, #2e0b2a); }
+form.inline { margin-top: 1rem; }
+
+label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
+label code { font-weight: 400; color: var(--muted); margin-left: .4rem; }
+label.check { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
+input[type=text], input:not([type]), input[type=password] {
+  font: inherit; width: 100%; max-width: 32rem; padding: .5rem .7rem; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text);
+}
+input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--magenta); }
+.settings .hint { margin: .3rem 0 0; }
+.settings button { margin-top: 1.25rem; }
+.applies { font-size: .8rem; font-weight: 500; color: var(--warn); margin-left: .5rem; }
+
+.table { overflow-x: auto; padding: 0; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .55rem .8rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: .9rem; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+td .hint { display: block; }
+
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.filters label { margin: 0; }
+.filters input:not([type]) { width: auto; flex: 1; min-width: 10rem; }
+pre.log { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow: auto; font-size: .85rem; line-height: 1.4; }
+pre.text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+.about .logo { display: block; width: 12rem; max-width: 60%; height: auto; margin: 0 auto 1.25rem; }
+
+/* Small screens, such as a cabinet's monitor. */
+@media (max-width: 720px) {
+  html { font-size: 15px; }
+  .top { padding: .5rem .75rem; gap: .4rem .75rem; }
+  nav { order: 3; flex-basis: 100%; }
+  nav a { padding: .35rem .5rem; }
+  main { padding: .9rem .75rem; }
+  .card { padding: .9rem; }
+  .facts { grid-template-columns: 1fr; gap: .1rem; }
+  .facts dd { margin-bottom: .5rem; }
+  .actions button { flex: 1 1 auto; }
+}

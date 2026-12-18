@@ -22,7 +22,7 @@ The policy:
 
 - The project's source is public at <https://github.com/StillJC/e-AmuseLink>. Every release names the exact source revision it was built from, and that revision is published before or with the release.
 - `e-AmuseLink version` prints the version and source revision of the running executable.
-- The original game protocol has no way to show a source offer to players, so the offer is made where people do see e-AmuseLink: the README, release notes, and from milestone S2 the management interface. A future public website or community server must link to the source of the exact version it runs.
+- The original game protocol has no way to show a source offer to players, so the offer is made where people do see e-AmuseLink: the README, release notes, and the management page's About page, which links to the source of the running version (the repository at its revision, for a build from a clean checkout). A future public website or community server must link to the source of the exact version it runs.
 - Anyone who runs a **modified** e-AmuseLink for others must publish the source of their modified version the same way.
 - Corresponding Source never includes anyone's private data: databases, configuration files, logs, card images, cabinet identities, credentials or keys. Nor does it include game software or game data, which this project does not distribute.
 

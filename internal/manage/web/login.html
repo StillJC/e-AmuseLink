@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="card narrow">
+  <p>To sign in, open the <strong>access link</strong> shown in the e-AmuseLink window. It signs in one browser, once, within five minutes.</p>
+  <form method="post" action="/login" id="login">
+    <label for="code">Access code <span class="hint">(the part of the link after #)</span></label>
+    <input id="code" name="code" type="password" autocomplete="off" spellcheck="false" required>
+    <button type="submit">Sign in</button>
+  </form>
+  <form method="post" action="/login/link" class="inline">
+    <button type="submit" class="quiet">Print a new access link in the e-AmuseLink window</button>
+  </form>
+</section>
+{{end}}

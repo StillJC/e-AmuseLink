@@ -10,14 +10,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/StillJC/e-AmuseLink/internal/app"
 	"github.com/StillJC/e-AmuseLink/internal/database"
 	"github.com/StillJC/e-AmuseLink/internal/datadir"
+	"github.com/StillJC/e-AmuseLink/internal/manage"
 )
 
 // The schema of every service, applied in name order (core first) to a new database.
@@ -25,14 +28,33 @@ import (
 //go:embed services/*/sql/schema.sql
 var schemaFiles embed.FS
 
+// Shown by the management page.
+var (
+	//go:embed e-AmuseLink_logo.png
+	logo []byte
+	//go:embed e-AmuseLink_icon.ico
+	icon []byte
+	//go:embed THIRD_PARTY_NOTICES.md
+	notices string
+	//go:embed LICENSE
+	license string
+)
+
 const usage = `e-AmuseLink %s
 
 Usage:
-  e-AmuseLink [--data FOLDER] [--create-database]   run the game service until Ctrl+C
+  e-AmuseLink [--data FOLDER] [--create-database] [--no-browser | --headless]
+                                                    run the game service and the management page until
+                                                    Ctrl+C or until shut down from the page
   e-AmuseLink backup  [--data FOLDER]               write a verified backup into FOLDER/backups
   e-AmuseLink check   [--data FOLDER]               full integrity check and schema identification
   e-AmuseLink restore [--data FOLDER] BACKUP.db     replace the database with a backup
   e-AmuseLink version
+
+The management page is a browser page on this computer (http://127.0.0.1:8081 unless config.yml says
+otherwise). On start, e-AmuseLink opens it in the default browser with a one-time access link, which it also
+prints here. --no-browser only prints the link. --headless runs the game service alone, without the management
+page, and exits if the game service fails, for running under a service manager or a script.
 
 The data folder defaults to "data" beside the executable. It holds config.yml, server.db, backups and logs.
 An eamold folder (config.yml and server.db) can be used directly with --data; its database is backed up
@@ -53,6 +75,8 @@ func run(args []string) int {
 	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, app.BuildVersion()) }
 	dataFlag := fs.String("data", "", "data folder")
 	createFlag := fs.Bool("create-database", false, "create server.db if it is missing")
+	noBrowserFlag := fs.Bool("no-browser", false, "do not open the management page in a browser")
+	headlessFlag := fs.Bool("headless", false, "run the game service without the management page")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -74,8 +98,12 @@ func run(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	if *createFlag && command != "" {
-		fmt.Fprintln(os.Stderr, "--create-database applies only when running the server")
+	if (*createFlag || *noBrowserFlag || *headlessFlag) && command != "" {
+		fmt.Fprintln(os.Stderr, "--create-database, --no-browser and --headless apply only when running the server")
+		return 2
+	}
+	if *noBrowserFlag && *headlessFlag {
+		fmt.Fprintln(os.Stderr, "--headless has no management page to open; --no-browser is not needed with it")
 		return 2
 	}
 
@@ -107,7 +135,11 @@ func run(args []string) int {
 	code := 0
 	switch command {
 	case "":
-		code = serve(ctx, a)
+		if *headlessFlag {
+			code = serve(ctx, a)
+		} else {
+			code = serveManaged(ctx, a, !*noBrowserFlag, os.Stderr)
+		}
 	case "backup":
 		path, err := a.Backup(ctx)
 		code = report(err, "backup written: "+path)
@@ -158,6 +190,80 @@ func check(ctx context.Context, a *app.App) int {
 		return 0 // usable; a legacy schema is brought up to date, after a backup, on the next start
 	}
 	return 1
+}
+
+// serveManaged runs the management page and the game service until interrupted or shut down from the page. The
+// management page starts first, and if it cannot, nothing else is started. A game service that fails to start or
+// stops on its own is reported on the page, where it can be started again; it does not end the process.
+func serveManaged(ctx context.Context, a *app.App, openBrowser bool, console io.Writer) int {
+	signals, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	address, err := a.ManagementAddress()
+	if err != nil {
+		fmt.Fprintln(console, err)
+		return 1
+	}
+	quit := make(chan struct{})
+	var once sync.Once
+	m, err := manage.New(manage.Options{
+		App:      a,
+		Assets:   manage.Assets{Logo: logo, Icon: icon, Notices: notices, License: license},
+		Console:  console,
+		Shutdown: func() { once.Do(func() { close(quit) }) },
+	})
+	if err != nil {
+		fmt.Fprintln(console, err)
+		return 1
+	}
+	if err := m.Listen(address); err != nil {
+		fmt.Fprintln(console, err)
+		return 1
+	}
+	served := make(chan error, 1)
+	go func() { served <- m.Serve() }()
+
+	if err := a.Start(ctx); err != nil {
+		fmt.Fprintln(console, "the game service did not start; see the management page")
+	}
+
+	link := m.PrintAccessLink()
+	if openBrowser {
+		if err := manage.OpenBrowser(link); err != nil {
+			fmt.Fprintf(console, "could not open a browser (%v); open the link above, or http://%s, yourself\n",
+				err, m.Address())
+		}
+	}
+
+	code := 0
+	select {
+	case <-signals.Done():
+	case <-quit:
+	case err := <-served:
+		fmt.Fprintln(console, "the management page stopped:", err)
+		code = 1
+	}
+
+	// Whatever ended it (Ctrl+C, the shutdown page, or the listener failing), the order is the same: the management
+	// page refuses new operations and waits for one in progress (a backup or restore is never cut short), and stops;
+	// then the game service stops; then main's Close releases the database's folder. The page's shutdown has already
+	// stopped the game service, or it would not have asked for this.
+	if err := m.Shutdown(5 * time.Second); err != nil {
+		fmt.Fprintln(console, err)
+		code = 1
+	}
+
+	stopCtx, cancelStop := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelStop()
+	if err := a.Stop(stopCtx); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			fmt.Fprintln(console, "requests did not finish within 10 seconds")
+		} else {
+			fmt.Fprintln(console, err)
+		}
+		return 1
+	}
+	return code
 }
 
 // serve runs the game service until interrupted or until it fails, then stops it, waiting up to 10 seconds for

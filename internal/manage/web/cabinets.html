@@ -1,0 +1,13 @@
+{{define "content"}}
+<p class="hint">Cabinets and emulators that sent requests since e-AmuseLink started, most recent first, at most 64. This is not a list of connections: the original protocol has none to watch and no authentication, so a cabinet shown here may have been switched off since, and its identity is what it reported. Nothing here is saved.</p>
+{{if .Data}}
+<div class="table card"><table>
+  <thead><tr><th>Game</th><th>Model</th><th>Cabinet</th><th>Last seen</th><th>First seen</th><th>Last call</th><th>Requests</th><th>Failed</th></tr></thead>
+  <tbody>{{range .Data}}
+    <tr><td>{{.Game}}</td><td><code>{{.Model}}</code></td><td><code>{{.Cabinet}}</code></td>
+    <td>{{.Ago}} ago <span class="hint">{{clock .LastSeen}}</span></td><td>{{clock .FirstSeen}}</td>
+    <td><code>{{.LastCall}}</code></td><td>{{.Requests}}</td><td>{{.Failures}}</td></tr>{{end}}
+  </tbody></table></div>
+<p class="hint">Cabinet identities are shortened. "not a PCBID" groups requests whose source ID is not in the form games use.</p>
+{{else}}<section class="card"><p>No cabinet has sent a request since e-AmuseLink started.</p></section>{{end}}
+{{end}}

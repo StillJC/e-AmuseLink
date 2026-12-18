@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}
+<section class="card about">
+  <img src="/static/logo.png" alt="e-AmuseLink" class="logo">
+  <dl class="facts">
+    <dt>Version</dt><dd>{{.Version}}</dd>
+    <dt>License</dt><dd>GNU Affero General Public License, version 3 only (AGPL-3.0-only). <a href="/about/license">Read the license</a></dd>
+    <dt>Corresponding Source</dt><dd><a href="{{.Source}}" rel="noopener noreferrer" target="_blank">{{.Source}}</a><br><span class="hint">If you run a modified e-AmuseLink, offer your modified source to its users, including the players and operators of connected cabinets.</span></dd>
+    <dt>Based on</dt><dd><a href="{{.Eamold}}" rel="noopener noreferrer" target="_blank">eamold</a> by 987123879113, released under The Unlicense.</dd>
+    <dt>Third-party software</dt><dd><a href="/about/notices">Notices and licenses</a></dd>
+    <dt>Project</dt><dd><a href="{{.Repository}}" rel="noopener noreferrer" target="_blank">{{.Repository}}</a></dd>
+    <dt>Community</dt><dd><a href="{{.Discord}}" rel="noopener noreferrer" target="_blank">ArcadeDuck Discord</a></dd>
+  </dl>
+  <p class="hint">e-AmuseLink is not affiliated with or endorsed by Konami. It connects to no other server: these links open only when you follow them.</p>
+</section>
+{{end}}{{end}}

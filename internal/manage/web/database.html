@@ -1,0 +1,32 @@
+{{define "content"}}{{with .Data}}
+{{if .Interrupted}}<div class="flash error" role="alert"><p>A restore was interrupted. Until it is resolved, e-AmuseLink does not create a new database. The database files it moved aside are in:</p>
+<ul>{{range .Interrupted}}<li class="path">{{.}}</li>{{end}}</ul><p>Restore a backup below, or move those files back, following the note in that folder.</p></div>{{end}}
+{{if .Problem}}<p class="flash error">{{.Problem}}</p>{{end}}
+<section class="card">
+  <dl class="facts">
+    <dt>Database file</dt><dd class="path">{{.Path}}</dd>
+    <dt>Size</dt><dd>{{.Size}}</dd>
+    <dt>Schema</dt><dd>{{.Schema}}</dd>
+    <dt>Last check</dt><dd>{{with .LastCheck}}{{clock .At}}: {{.Text}}{{else}}not checked since e-AmuseLink started{{end}}</dd>
+  </dl>
+  <div class="actions">
+    <form method="post" action="/database/backup"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit">Back up now</button></form>
+    <form method="post" action="/database/check"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" {{if .Running}}disabled{{end}}>Check integrity</button></form>
+  </div>
+  <p class="hint">A backup can be made while the game service runs. The full integrity check and restore need it stopped{{if .Running}}: stop it on the <a href="/">Overview</a> page first{{end}}.</p>
+</section>
+<section class="card">
+  <h2>Backups</h2>
+  <p class="hint path">In {{.BackupsDir}}. Each is verified again before it is restored. Backups are never deleted here.</p>
+  {{if .Backups}}
+  <div class="table"><table>
+    <thead><tr><th>File</th><th>Written</th><th>Size</th><th></th></tr></thead>
+    <tbody>{{range .Backups}}
+      <tr><td class="path">{{.Name}}</td><td>{{clock .Modified}}</td><td>{{.Size}}</td>
+      <td><a class="button quiet" href="/database/restore?name={{.Name}}">Restore…</a></td></tr>{{end}}
+    </tbody></table></div>
+  {{else}}<p>No backups yet.</p>{{end}}
+</section>
+{{end}}{{end}}

@@ -3,8 +3,11 @@ package utils
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,5 +120,87 @@ func TestInTxCanceled(t *testing.T) {
 	}
 	if n := count(t, db); n != 0 {
 		t.Fatalf("%d rows", n)
+	}
+}
+
+// A ROLLBACK that fails, leaving the transaction open, as SQLite's can. The connection then must not go back to the
+// pool: the next user of the pool's only connection would be inside the transaction, see its uncommitted rows, and
+// hold its locks.
+type failingRollbackConn struct{ driver.Conn }
+type failingRollbackTx struct{ driver.Tx }
+
+func (c failingRollbackConn) Begin() (driver.Tx, error) {
+	tx, err := c.Conn.(driver.ConnBeginTx).BeginTx(context.Background(), driver.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return failingRollbackTx{tx}, nil
+}
+
+func (failingRollbackTx) Rollback() error { return errors.New("simulated rollback failure") }
+
+type failingRollbackDriver struct{ driver.Driver }
+
+func (d failingRollbackDriver) Open(name string) (driver.Conn, error) {
+	c, err := d.Driver.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return failingRollbackConn{c}, nil
+}
+
+var registerFailingRollback sync.Once
+
+func failingRollbackDB(t *testing.T) *sql.DB {
+	t.Helper()
+	registerFailingRollback.Do(func() {
+		base, _ := sql.Open("sqlite", "")
+		sql.Register("sqlite-failing-rollback", failingRollbackDriver{base.Driver()})
+		base.Close()
+	})
+	db, err := sql.Open("sqlite-failing-rollback", filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec("CREATE TABLE t (x INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func TestInTxDiscardsTheConnectionWhenRollbackFails(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		fn   func(*sql.Tx) (int, error)
+	}{
+		{"error", func(tx *sql.Tx) (int, error) {
+			insert(tx)
+			return 7, errors.New("later step failed")
+		}},
+		{"panic", func(tx *sql.Tx) (int, error) {
+			insert(tx)
+			panic("handler bug")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := failingRollbackDB(t)
+			var err error
+			func() {
+				defer func() { recover() }()
+				_, err = InTx(context.Background(), db, c.fn)
+			}()
+			if c.name == "error" && (err == nil || !strings.Contains(err.Error(), "simulated rollback failure")) {
+				t.Fatalf("err %v", err)
+			}
+			// On the transaction's connection the uncommitted row would be visible; a new connection sees none.
+			if n := count(t, db); n != 0 {
+				t.Fatalf("the pool's connection is still inside the failed transaction: %d rows", n)
+			}
+			if _, err := db.Exec("INSERT INTO t VALUES (2)"); err != nil {
+				t.Fatalf("write after the failed rollback: %v", err)
+			}
+		})
 	}
 }

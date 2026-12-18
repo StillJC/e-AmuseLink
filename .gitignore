@@ -57,6 +57,9 @@ Temporary Items
 !/e-AmuseLink_icon.ico
 !/rsrc_windows_amd64.syso
 !/internal/database/history/*.sql
+!/internal/manage/web/*.html
+!/internal/manage/web/static/*.css
+!/internal/manage/web/static/*.js
 
 # !Makefile
 

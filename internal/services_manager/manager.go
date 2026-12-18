@@ -146,25 +146,32 @@ func (m *servicesManager) getAcceptingService(model models.ModelString) (ModuleM
 }
 
 func (m *servicesManager) Dispatch(elm models.MethodXmlElement) (any, error) {
+	r, _, err := m.dispatch(elm)
+	return r, err
+}
+
+// dispatch also returns the name the module that took the call is registered under, or "" when none did.
+func (m *servicesManager) dispatch(elm models.MethodXmlElement) (any, string, error) {
 	if modules, ok := m.getAcceptingService(elm.Model); ok {
 		if callback, ok2 := modules[elm.Module]; ok2 {
-			return callback.Dispatch(elm)
+			r, err := callback.Dispatch(elm)
+			return r, elm.Module, err
 		}
 
 		// Try all dispatch functions for the case where the module name provided in the XML doesn't match the service name
-		for _, callback := range modules {
+		for name, callback := range modules {
 			if callback == nil {
 				continue
 			}
 
 			// Modules answer "unknown call" for methods they do not have; the call fails only if none answers.
 			if r, err := callback.Dispatch(elm); err == nil {
-				return r, nil
+				return r, name, nil
 			}
 		}
 	}
 
-	return nil, fmt.Errorf("unknown call %s %s %s", elm.Model, elm.Module, elm.Method)
+	return nil, "", fmt.Errorf("unknown call %s %s %s", elm.Model, elm.Module, elm.Method)
 }
 
 // The key in an X-Eamuse-Info header of the form "1-xxxxxxxx-xxxx", or false when the header is not in that form.
@@ -182,16 +189,11 @@ func eamuseInfoKey(value string) (string, bool) {
 }
 
 // callLabel names a call for the log by names from the server's own code, never by what the request said alone: the
-// module only if it is one registered for the request's model, and the method only if a module recognized it, which
-// it did unless the call failed as an unknown call. A name made of player data in either place is therefore never
-// logged, whatever its form.
-func (m *servicesManager) callLabel(elm models.MethodXmlElement, err error) string {
-	module := ""
-	if modules, ok := m.getAcceptingService(elm.Model); ok {
-		if _, ok := modules[elm.Module]; ok {
-			module = elm.Module
-		}
-	}
+// module by the name it is registered under for the request's model (games send most calls under a tag no module is
+// registered under, such as gamedata, which the "local" module takes), and the method only if a module recognized
+// it, which it did unless the call failed as an unknown call. A name made of player data in either place is
+// therefore never logged, whatever its form.
+func callLabel(module string, elm models.MethodXmlElement, err error) string {
 	method := ""
 	if err == nil || !strings.HasPrefix(err.Error(), "unknown call") {
 		method = elm.Method
@@ -315,8 +317,8 @@ func (m *servicesManager) Handler(c echo.Context) error {
 			Ctx:      c.Request().Context(),
 		}
 
-		resp, err := m.Dispatch(elm)
-		label := m.callLabel(elm, err)
+		resp, module, err := m.dispatch(elm)
+		label := callLabel(module, elm, err)
 		if i == 0 {
 			firstCall = label
 		}

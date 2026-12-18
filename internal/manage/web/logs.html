@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+<form method="get" action="/logs" class="card filters" id="log-filters">
+  <label for="q">Contains</label>
+  <input id="q" name="q" value="{{.Query}}" maxlength="100" spellcheck="false">
+  <label class="check"><input type="checkbox" name="level" value="problems" {{if .Problems}}checked{{end}}> Problems only</label>
+  <button type="submit">Show</button>
+  <label class="check"><input type="checkbox" id="follow" data-poll="/api/logs"> Refresh every 5 seconds</label>
+</form>
+<p class="hint">The most recent {{.Total}} lines written since e-AmuseLink started, oldest first (at most 500). Older lines are in the logs folder. Request contents, card numbers, PINs and player names are never logged.</p>
+<pre class="log card" id="log" tabindex="0">{{range .Lines}}{{.}}
+{{else}}No matching lines.{{end}}</pre>
+{{end}}{{end}}

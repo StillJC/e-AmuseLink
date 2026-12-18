@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+<section class="card narrow">
+  <p>Shut down e-AmuseLink completely? {{if eq .State "running"}}The game service stops first, waiting for requests in progress; cabinets then cannot save or load data. {{end}}This page stops working too: to use it again, start e-AmuseLink again.</p>
+  <p class="hint">To stop only the game service and keep this page, use Stop on the Overview page.</p>
+  <form method="post" action="/shutdown">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="confirm" value="shutdown">
+    <button type="submit" class="danger">Shut down e-AmuseLink</button>
+    <a class="button quiet" href="/">Cancel</a>
+  </form>
+</section>
+{{end}}{{end}}

@@ -201,3 +201,19 @@ func TestObserverSeesParsedRequestsOnly(t *testing.T) {
 		t.Fatalf("observer saw %q, want %q", obs.calls, want)
 	}
 }
+
+// Games send most calls under a tag no module is registered under (gamedata); the call is labelled by the module that
+// took it, a name from the server's own module map, not by the tag the request used.
+func TestCallTakenByAnotherModuleIsLabelledByIt(t *testing.T) {
+	obs := &recordingObserver{}
+	m := NewServicesManagerWithObserver(config.Config{}, obs)
+	m.RegisterService("TST:*:*:*", testService{})
+
+	post(t, m, []byte(`<call model="TST:J:A:A:2004000000" srcid="0000000000000000"><gamedata method="get" value="ok"/></call>`), nil)
+	post(t, m, []byte(`<call model="TST:J:A:A:2004000000" srcid="0000000000000000"><playername method="get"/></call>`), nil)
+
+	want := []string{"TST 0000000000000000 echo.get true", "TST 0000000000000000 echo.get true"}
+	if strings.Join(obs.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("observer saw %q, want %q", obs.calls, want)
+	}
+}

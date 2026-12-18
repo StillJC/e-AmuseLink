@@ -1,0 +1,26 @@
+{{define "content"}}{{with .Data}}
+<section class="card narrow">
+  <p>Replace the database with this backup:</p>
+  <dl class="facts">
+    <dt>Backup</dt><dd class="path">{{.Backup.Name}}</dd>
+    <dt>Written</dt><dd>{{clock .Backup.Modified}}</dd>
+    <dt>Size</dt><dd>{{.Backup.Size}}</dd>
+    <dt>Replaces</dt><dd class="path">{{.Path}}</dd>
+  </dl>
+  <p>Everything saved since the backup was written will no longer be in the database. The current database is not deleted: it is moved into the backups folder, in a <code>replaced-…</code> folder.</p>
+  {{if .Running}}
+  <p class="flash error">The game service is running. Stop it first; restoring never stops it for you.</p>
+  <form method="post" action="/service/stop"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="/database">
+    <button type="submit">Stop game service</button></form>
+  {{else}}
+  <form method="post" action="/database/restore">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="name" value="{{.Backup.Name}}">
+    <input type="hidden" name="fingerprint" value="{{.Fingerprint}}">
+    <label class="check"><input type="checkbox" name="confirm" value="replace" required> Replace the current database with this backup</label>
+    <button type="submit" class="danger">Restore</button>
+    <a class="button quiet" href="/database">Cancel</a>
+  </form>
+  {{end}}
+</section>
+{{end}}{{end}}

@@ -61,6 +61,7 @@ type App struct {
 	logFile  *logfile.Writer
 	logOut   io.Writer
 	log      *log.Logger
+	logs     *logRing
 	cabinets *cabinetTracker
 
 	allowCreate bool
@@ -88,8 +89,11 @@ type Status struct {
 	Address       string // the bound listener, host:port, while running
 	ServicesHost  string // the address games are told to use
 	StartedAt     time.Time
-	LastError     string
-	ended         chan struct{}
+	OpenedAt      time.Time // when this instance took the data folder
+	// The SHA-256, in hex, of the configuration file the running game service read; compare Config().Digest.
+	ConfigDigest string
+	LastError    string
+	ended        chan struct{}
 	// Set while the log file cannot be written or rotated; messages still reach the console, if there is one.
 	LogError string
 	Requests uint64 // requests that reached the services since Open
@@ -114,9 +118,12 @@ func Open(opts Options) (*App, error) {
 		dir.Close()
 		return nil, fmt.Errorf("opening log: %w", err)
 	}
-	var logOut io.Writer = logFile
+	// The console first and the file last: a writer that fails stops a MultiWriter, and a log file that cannot be
+	// written must not keep messages from the console or from the recent lines kept for the management interface.
+	logs := &logRing{}
+	var logOut io.Writer = io.MultiWriter(logs, logFile)
 	if opts.Console != nil {
-		logOut = io.MultiWriter(opts.Console, logFile)
+		logOut = io.MultiWriter(opts.Console, logs, logFile)
 	}
 
 	a := &App{
@@ -125,9 +132,10 @@ func Open(opts Options) (*App, error) {
 		logFile:  logFile,
 		logOut:   logOut,
 		log:      log.New(logOut, "", log.LstdFlags),
+		logs:     logs,
 		cabinets: newCabinetTracker(),
 	}
-	a.status = Status{State: Stopped, Version: BuildVersion(), DataDir: dir.Path}
+	a.status = Status{State: Stopped, Version: BuildVersion(), DataDir: dir.Path, OpenedAt: time.Now()}
 	logFile.ReportErrors(func(err error) {
 		a.setStatus(func(s *Status) { s.LogError = err.Error() })
 		if opts.Console != nil {
@@ -150,7 +158,7 @@ func Open(opts Options) (*App, error) {
 	a.allowCreate = created || opts.CreateDatabase
 
 	// Checked now so that a bad configuration is reported before anything else happens.
-	if _, _, err := a.loadConfig(); err != nil {
+	if _, _, _, err := a.loadConfig(); err != nil {
 		a.release()
 		return nil, err
 	}
@@ -176,15 +184,23 @@ func (a *App) RedirectProcessLogs() (restore func()) {
 	}
 }
 
-func (a *App) loadConfig() (*config.Config, string, error) {
+// loadConfig reads and validates the configuration, and returns it with the database's path and the file's digest.
+func (a *App) loadConfig() (*config.Config, string, string, error) {
+	if a.dir == nil {
+		return nil, "", "", errClosed
+	}
 	path := a.dir.Join(datadir.ConfigFile)
-	cfg, err := config.Load(path)
+	data, err := config.ReadFile(path)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
+	}
+	cfg, err := config.Parse(data)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("%s: %w", path, err)
 	}
 	warnings, err := cfg.Validate()
 	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", path, err)
+		return nil, "", "", fmt.Errorf("%s: %w", path, err)
 	}
 	for _, w := range warnings {
 		a.log.Printf("warning: %s", w)
@@ -193,12 +209,12 @@ func (a *App) loadConfig() (*config.Config, string, error) {
 	dbPath := a.dir.Join(cfg.Database.DataSource)
 	inside, err := a.dir.Contains(dbPath)
 	if err != nil {
-		return nil, "", fmt.Errorf("database path %s: %w", dbPath, err)
+		return nil, "", "", fmt.Errorf("database path %s: %w", dbPath, err)
 	}
 	if !inside {
-		return nil, "", fmt.Errorf("database path %s leads outside the data folder through a link", dbPath)
+		return nil, "", "", fmt.Errorf("database path %s leads outside the data folder through a link", dbPath)
 	}
-	return cfg, dbPath, nil
+	return cfg, dbPath, digest(data), nil
 }
 
 func (a *App) setStatus(update func(*Status)) {
@@ -241,7 +257,7 @@ func (a *App) Start(ctx context.Context) error {
 }
 
 func (a *App) start(ctx context.Context) error {
-	cfg, dbPath, err := a.loadConfig()
+	cfg, dbPath, configDigest, err := a.loadConfig()
 	if err != nil {
 		return err
 	}
@@ -298,6 +314,7 @@ func (a *App) start(ctx context.Context) error {
 		s.Database = dbPath
 		s.SchemaVersion = database.CurrentVersion
 		s.StartedAt = time.Now()
+		s.ConfigDigest = configDigest
 		s.ended = end
 	})
 	a.log.Printf("game service listening on %s; games are told to use %s", bound, cfg.Server.ServicesUrl)
@@ -359,6 +376,7 @@ func (a *App) stop(ctx context.Context) error {
 	a.setStatus(func(s *Status) {
 		s.State = Stopped
 		s.Address = ""
+		s.ConfigDigest = ""
 		if closeErr != nil {
 			s.LastError = closeErr.Error()
 		}
@@ -402,7 +420,7 @@ func (a *App) release() error {
 
 // databasePath reads the configured database path; for maintenance when stopped.
 func (a *App) databasePath() (string, error) {
-	_, path, err := a.loadConfig()
+	_, path, _, err := a.loadConfig()
 	return path, err
 }
 
@@ -459,6 +477,11 @@ func (a *App) Check(ctx context.Context) (database.CheckResult, error) {
 func (a *App) Restore(ctx context.Context, src string) (string, error) {
 	a.op.Lock()
 	defer a.op.Unlock()
+	return a.restore(ctx, src)
+}
+
+// restore is Restore, with a.op held.
+func (a *App) restore(ctx context.Context, src string) (string, error) {
 	if err := a.requireStopped(); err != nil {
 		return "", err
 	}

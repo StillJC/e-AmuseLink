@@ -30,11 +30,11 @@ func InTx[T any](ctx context.Context, db *sql.DB, fn func(*sql.Tx) (T, error)) (
 	if err != nil {
 		return none, fmt.Errorf("beginning transaction: %w", err)
 	}
-	defer tx.Rollback() // on panic; after Commit or Rollback it does nothing
+	defer rollback(conn, tx) // on panic; after Commit or Rollback it does nothing
 
 	result, err := fn(tx)
 	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil && !errors.Is(rerr, sql.ErrTxDone) {
+		if rerr := rollback(conn, tx); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("rolling back: %w", rerr))
 		}
 		return none, err
@@ -43,11 +43,26 @@ func InTx[T any](ctx context.Context, db *sql.DB, fn func(*sql.Tx) (T, error)) (
 		err = fmt.Errorf("committing: %w", err)
 		if _, rerr := conn.ExecContext(context.Background(), "ROLLBACK"); rerr != nil &&
 			!strings.Contains(rerr.Error(), "no transaction is active") {
-			// The connection's state is unknown: it is closed instead of being reused.
-			conn.Raw(func(any) error { return driver.ErrBadConn })
+			discard(conn)
 			err = errors.Join(err, fmt.Errorf("rolling back: %w", rerr))
 		}
 		return none, err
 	}
 	return result, nil
+}
+
+// rollback rolls tx back. If that fails, the connection may still be inside the transaction, and database/sql would
+// return it to the pool as it is (it discards a connection only on driver.ErrBadConn): it is closed instead.
+func rollback(conn *sql.Conn, tx *sql.Tx) error {
+	err := tx.Rollback()
+	if err == nil || errors.Is(err, sql.ErrTxDone) {
+		return nil
+	}
+	discard(conn)
+	return err
+}
+
+// discard makes database/sql close the connection instead of reusing it, as its state is unknown.
+func discard(conn *sql.Conn) {
+	conn.Raw(func(any) error { return driver.ErrBadConn })
 }

@@ -426,6 +426,10 @@ func TestLogsAreSanitized(t *testing.T) {
 	}
 	bodies := []string{
 		servicesGet,
+		// A result, sent as games send it under the gamedata tag, which the "local" module takes.
+		call("C08:J:B:A:2004000000", pcbid, `<gamedata method="gameend"><player no="0" cardid="5e5e5e5e5e5e5e5e" name="%41" color="0">`+
+			`<condition styles="0" hidden="0" recovery="0"/><puzzle no="1" flags="0" out="0"/><play time="100" nr="1" mode="1">`+
+			`<stage musicid="750" musicnum="113" seq="1" flags="0" score="1000" clear="0"/></play></player></gamedata>`),
 		// numbering.assign quotes its whole request in its error.
 		call("C39:J:A:A:2004000000", pcbid, fmt.Sprintf(`<numbering method="assign" label="%s" format="%s"/>`, secretName, secretPIN)),
 		// A card check eamold does not know, with a card number and PIN.
@@ -475,6 +479,7 @@ func TestLogsAreSanitized(t *testing.T) {
 		// The requests were handled and logged, in controlled terms.
 		for _, want := range []string{
 			"services.get from C39:J:A:A",
+			"local.gameend from C08:J:B:A\"",
 			"numbering.assign from C39:J:A:A failed: error",
 			"unrecognized module.unrecognized method from C39:J:A:A failed: unknown call",
 			"userid.unrecognized method from C39:J:A:A failed",
@@ -693,5 +698,72 @@ func TestSimultaneousResultsAreAllSaved(t *testing.T) {
 	a.db.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM gf10dm9_scores), (SELECT COUNT(*) FROM gf10dm9_shops)`).Scan(&scores, &shops)
 	if scores != n || shops != n {
 		t.Errorf("%d scores, %d shops; want %d each", scores, shops, n)
+	}
+}
+
+// A configuration change is written beside config.yml and renamed over it; a failure before the rename leaves the
+// file as it was and nothing beside it.
+func TestFailedConfigWriteKeepsTheFile(t *testing.T) {
+	dir, _ := dataDirWithPort(t)
+	a := open(t, dir, true)
+	path := filepath.Join(dir, "config.yml")
+	before, _ := os.ReadFile(path)
+	c, err := a.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Settings
+	s.Port++
+
+	configFault = func() error { return errors.New("injected failure") }
+	defer func() { configFault = nil }()
+	if _, err := a.UpdateSettings(c.Digest, s); err == nil || !strings.Contains(err.Error(), "injected failure") {
+		t.Fatalf("update: %v", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Fatal("config.yml changed")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".config.yml.new-*")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+
+	configFault = nil
+	changed, err := a.UpdateSettings(c.Digest, s)
+	if err != nil || len(changed) != 1 || changed[0] != "server.port" {
+		t.Fatalf("%v %v", changed, err)
+	}
+	if _, err := a.UpdateSettings(c.Digest, s); !errors.Is(err, ErrConfigChanged) {
+		t.Fatalf("with the old digest: %v", err)
+	}
+}
+
+// A change made by something else while the new file is being prepared is kept: the file is read again just before
+// it is replaced.
+func TestConfigChangedDuringSaveIsKept(t *testing.T) {
+	dir, _ := dataDirWithPort(t)
+	a := open(t, dir, true)
+	path := filepath.Join(dir, "config.yml")
+	c, err := a.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Settings
+	s.Port++
+
+	var external []byte
+	configFault = func() error {
+		before, _ := os.ReadFile(path)
+		external = append(before, "# changed in an editor meanwhile\r\n"...)
+		return os.WriteFile(path, external, 0o600)
+	}
+	defer func() { configFault = nil }()
+	if _, err := a.UpdateSettings(c.Digest, s); !errors.Is(err, ErrConfigChanged) {
+		t.Fatalf("update: %v", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, external) {
+		t.Fatalf("the change made meanwhile was overwritten:\n%s", after)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".config.yml.new-*")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
 	}
 }

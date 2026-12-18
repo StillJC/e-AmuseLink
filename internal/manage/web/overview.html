@@ -1,0 +1,36 @@
+{{define "content"}}{{with .Data}}
+<section class="card status" id="status" data-poll="/api/status">
+  <div class="state-row">
+    <span class="badge state-{{.Status.State}}" data-field="stateText" data-state="{{.Status.State}}">{{.Status.StateText}}</span>
+    <span class="busy" data-field="busy">{{if .Status.Busy}}Working: {{.Status.Busy}}…{{end}}</span>
+  </div>
+  <ul class="warnings" data-field="warnings">{{range .Status.Warnings}}<li>{{.}}</li>{{end}}</ul>
+  <dl class="facts">
+    <dt>Game service address</dt><dd data-field="address">{{.Status.Address}}</dd>
+    <dt>Games are told to use</dt><dd data-field="servicesHost">{{.Status.ServicesHost}}</dd>
+    <dt>Running for</dt><dd data-field="uptime">{{or .Status.Uptime "—"}}</dd>
+    <dt>Requests / failed</dt><dd><span data-field="requests">{{.Status.Requests}}</span> / <span data-field="failures">{{.Status.Failures}}</span> <span class="hint">since e-AmuseLink started</span></dd>
+    <dt>Cabinets seen recently</dt><dd><a href="/cabinets" data-field="cabinets">{{.Status.Cabinets}}</a></dd>
+    <dt>Database schema version</dt><dd data-field="schema">{{.Status.Schema}}</dd>
+  </dl>
+  <div class="actions">
+    <form method="post" action="/service/start"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" data-enable="canStart" {{if not .Status.CanStart}}disabled{{end}}>Start game service</button></form>
+    <form method="post" action="/service/restart"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" data-enable="canRestart" {{if not .Status.CanRestart}}disabled{{end}}>Restart</button></form>
+    <form method="post" action="/service/stop"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" data-enable="canStop" {{if not .Status.CanStop}}disabled{{end}}>Stop game service</button></form>
+  </div>
+  <p class="hint">Stopping the game service keeps this page running. Cabinets cannot save or load data while it is stopped.</p>
+</section>
+<section class="card">
+  <h2>This e-AmuseLink</h2>
+  <dl class="facts">
+    <dt>Version</dt><dd>{{.Version}}</dd>
+    <dt>Started</dt><dd>{{clock .Opened}}</dd>
+    <dt>Management page</dt><dd>http://{{.Management}}</dd>
+    <dt>Data folder</dt><dd class="path">{{.DataDir}}</dd>
+  </dl>
+  <a class="button danger" href="/shutdown">Shut down e-AmuseLink…</a>
+</section>
+{{end}}{{end}}
