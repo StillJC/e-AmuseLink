@@ -1,0 +1,18 @@
+{{define "player"}}{{if .Link}}<a href="/players/{{.Link}}">{{if .Name}}{{.Name}}{{else}}(no name){{end}}</a> <span class="hint inline">{{.Masked}}</span>{{else}}<span class="kind-{{.Kind}}">{{if .Name}}{{.Name}}{{else}}(no name){{end}}</span>{{end}}{{end}}
+
+{{define "results"}}{{$f := .Game.Family}}
+<div class="table card"><table class="results">
+  <thead><tr>{{if .Rank}}<th>Rank</th>{{end}}{{if .Player}}<th>Player</th>{{end}}<th>{{$f.SongLabel}}{{if $f.Course}} or course{{end}}</th>{{if $f.MusicNum}}<th>musicnum</th>{{end}}<th>{{$f.ChartLabel}}</th><th class="n">Score</th>{{if $f.Detail}}<th class="n">clear</th><th class="n">combo</th><th class="n">skill</th>{{end}}{{if $f.Perc}}<th class="n">perc</th>{{end}}</tr></thead>
+  <tbody>{{range .Rows}}
+    <tr>{{if $.Rank}}<td class="n">{{.Rank}}</td>{{end}}{{if $.Player}}<td>{{template "player" .Player}}</td>{{end}}
+    <td>{{if ne .Course -1}}Course {{.Course}}{{else}}{{.Song}}{{end}}</td>{{if $f.MusicNum}}<td>{{.MusicNum}}</td>{{end}}<td>{{.Chart}}</td>
+    <td class="n">{{num .Score}}</td>{{if $f.Detail}}<td class="n">{{.Clear}}</td><td class="n">{{.Combo}}</td><td class="n">{{.Skill}}</td>{{end}}{{if $f.Perc}}<td class="n">{{.Perc}}</td>{{end}}</tr>{{end}}
+  </tbody></table></div>{{end}}
+
+{{define "pager"}}{{if gt .Pages 1}}<nav class="pager" aria-label="Pages">{{if .Prev}}<a class="button quiet" href="{{.Prev}}">← Previous</a>{{end}}<span>Page {{.Page}} of {{.Pages}}</span>{{if .Next}}<a class="button quiet" href="{{.Next}}">Next →</a>{{end}}</nav>{{end}}{{end}}
+
+{{define "bars"}}{{if .}}<table class="bars">{{range .}}<tr><th>{{.Label}}</th><td class="bar"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" width="100%" height="12"><rect width="{{.Pct}}" height="10" rx="1"></rect></svg></td><td class="n">{{num .Count}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}{{end}}
+
+{{define "gamepick"}}<form method="get" class="filters gamepick"><label for="game">Game</label>
+  <select id="game" name="game">{{range .Games}}<option value="{{.Key}}" {{if eq .Key $.Current}}selected{{end}}>{{.Title}}</option>{{end}}</select>
+  <button type="submit" class="quiet">Show</button></form>{{end}}

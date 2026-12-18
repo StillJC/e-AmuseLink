@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	gommonlog "github.com/labstack/gommon/log"
@@ -77,6 +78,15 @@ type App struct {
 
 	statusMu sync.Mutex
 	status   Status
+
+	// The read-only pool for the management interface's gameplay pages; see reads.go. readMu is taken after op,
+	// readerMu after readMu.
+	readMu     sync.RWMutex
+	readerMu   sync.Mutex
+	reader     *database.Reader
+	readPath   string        // the database the pool last opened
+	readGen    atomic.Uint64 // see Read
+	readClosed bool          // set by Close, holding readMu
 }
 
 // Status describes the instance at one moment.
@@ -248,7 +258,8 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.setStatus(func(s *Status) { s.State = Starting; s.LastError = "" })
 
-	err := a.start(ctx)
+	// No read runs while the database is prepared, possibly migrated, and handed to the game service.
+	err := a.exclusive(true, func() error { return a.start(ctx) })
 	if err != nil {
 		a.log.Printf("start failed: %v", err)
 		a.setStatus(func(s *Status) { s.State = Stopped; s.LastError = err.Error() })
@@ -366,11 +377,16 @@ func (a *App) stop(ctx context.Context) error {
 
 	var closeErr error
 	if a.db != nil {
-		// On failure the database file stays locked until the process ends, since SQLite may still have it open.
-		if closeErr = a.db.Close(); closeErr != nil {
-			a.log.Printf("stop: %v", closeErr)
-		}
-		a.db = nil
+		// The reads' pool, which relies on the lock a.db holds, is closed first.
+		closeErr = a.exclusive(false, func() error {
+			// On failure the database file stays locked until the process ends, since SQLite may still have it open.
+			err := a.db.Close()
+			if err != nil {
+				a.log.Printf("stop: %v", err)
+			}
+			a.db = nil
+			return err
+		})
 	}
 
 	a.setStatus(func(s *Status) {
@@ -398,8 +414,12 @@ func (a *App) Close(ctx context.Context) error {
 	if a.srv != nil {
 		return err // requests still in progress
 	}
+	readErr := a.exclusive(true, func() error {
+		a.readClosed = true
+		return nil
+	})
 	a.log.Printf("data folder released")
-	return errors.Join(err, a.release())
+	return errors.Join(err, readErr, a.release())
 }
 
 func (a *App) release() error {
@@ -440,7 +460,10 @@ func (a *App) Backup(ctx context.Context) (string, error) {
 	} else {
 		var dbPath string
 		if dbPath, err = a.databasePath(); err == nil {
-			path, err = database.BackupFile(ctx, dbPath, a.dir.Join(datadir.BackupsDir), "manual", a.schemas)
+			err = a.exclusive(false, func() (err error) {
+				path, err = database.BackupFile(ctx, dbPath, a.dir.Join(datadir.BackupsDir), "manual", a.schemas)
+				return err
+			})
 		}
 	}
 	if err != nil {
@@ -461,7 +484,11 @@ func (a *App) Check(ctx context.Context) (database.CheckResult, error) {
 	if err != nil {
 		return database.CheckResult{}, err
 	}
-	r, err := database.Check(ctx, path, a.schemas)
+	var r database.CheckResult
+	err = a.exclusive(false, func() (err error) {
+		r, err = database.Check(ctx, path, a.schemas)
+		return err
+	})
 	if err == nil {
 		outcome := "passed"
 		if r.Integrity != nil {
@@ -489,7 +516,11 @@ func (a *App) restore(ctx context.Context, src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	kept, err := database.Restore(ctx, src, path, a.dir.Join(datadir.BackupsDir), a.schemas)
+	var kept string
+	err = a.exclusive(true, func() (err error) {
+		kept, err = database.Restore(ctx, src, path, a.dir.Join(datadir.BackupsDir), a.schemas)
+		return err
+	})
 	if err != nil {
 		a.log.Printf("restore from %s failed: %v", src, err)
 		return "", err

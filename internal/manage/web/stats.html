@@ -1,0 +1,30 @@
+{{define "content"}}{{with .Data}}{{$g := .Stats.Game}}{{$f := $g.Family}}{{with .Stats}}
+<form method="get" class="filters card">
+  <label for="game">Game</label>
+  <select id="game" name="game">{{range $.Data.Games}}<option value="{{.Key}}" {{if eq .Key $g.Key}}selected{{end}}>{{.Title}}</option>{{end}}</select>
+  <button type="submit">Show</button>
+</form>
+<p class="hint">Counts of stored records for {{$g.Title}}. A record is one stored result; it is not a play session or a credit, and the original protocol records no times, so nothing here is per day or per hour. Refreshed at most every 30 seconds; prepared {{clock .At}}.</p>
+<div class="tiles">
+  {{if $f.Named}}<div class="tile"><b>{{num .Named}}</b><span>named ranking records</span></div>
+  <div class="tile"><b>{{num .Records}}</b><span>anonymous results</span></div>
+  {{else}}<div class="tile"><b>{{num .Records}}</b><span>result records</span></div>
+  <div class="tile"><b>{{num .Guests}}</b><span>of them without a card</span></div>
+  <div class="tile"><b>{{num .Profiles}}</b><span>profiles{{if .Expired}} ({{num .Expired}} expired){{end}}</span></div>
+  <div class="tile"><b>{{num .Players}}</b><span>profiles with results</span></div>
+  <div class="tile"><b>{{num .Bests}}</b><span>personal bests (player, {{if $f.Course}}song or course{{else}}song{{end}} and {{$f.ChartLabel}})</span></div>{{end}}
+  <div class="tile"><b>{{num (len .Charts)}}</b><span>charts with results</span></div>
+</div>
+<div class="grid2">
+<section class="card"><h2>Most-recorded songs</h2><p class="hint">Result records per {{$f.SongLabel}}, all {{$f.ChartLabel}} values together{{if $f.Course}}, courses apart{{end}}.</p>
+  {{if .TopSongs}}<table class="bars">{{range .TopSongs}}<tr><th>{{$f.SongLabel}} {{.Label}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>
+<section class="card"><h2>Records per {{$f.ChartLabel}}</h2><p class="hint">The stored {{$f.ChartLabel}} values; which difficulty or play style each stands for is not known to e-AmuseLink.</p>{{template "bars" .PerChart}}</section>
+<section class="card"><h2>Score distribution</h2><p class="hint">Result records by score, in ten equal ranges.</p>{{template "bars" .Scores}}</section>
+{{if $f.Detail}}<section class="card"><h2>clear values</h2><p class="hint">Result records by the stored clear value.</p>{{template "bars" .Clears}}</section>{{end}}
+{{if $f.ProfileSkill}}<section class="card"><h2>Profile skill</h2><p class="hint">Profiles by their stored skill total, in ten equal ranges.</p>{{template "bars" .Skills}}</section>{{end}}
+{{if $f.Favorites}}<section class="card"><h2>Favourite counts</h2><p class="hint">The game's favourite counters, the highest first. These count favourite selections, not results.</p>
+  {{if .Favorites}}<table class="bars">{{range .Favorites}}<tr><th>{{$f.SongLabel}} {{.Label}}</th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>{{end}}
+{{if $f.Shops}}<section class="card"><h2>Shops</h2><p class="hint">{{num .ShopCount}} shop{{if ne .ShopCount 1}}s{{end}} recorded; the ten with the most points, as the games report them.</p>
+  {{if .Shops}}<table class="bars">{{range .Shops}}<tr><th>{{.Label}} <span class="hint inline">{{.Detail}}</span></th><td class="n">{{num .Value}}</td></tr>{{end}}</table>{{else}}<p class="hint">No records.</p>{{end}}</section>{{end}}
+</div>
+{{end}}{{end}}{{end}}

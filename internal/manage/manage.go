@@ -23,8 +23,9 @@
 // computer, receives the cookie when this browser visits it, and could use it here until the session ends (on
 // sign-out, after two hours unused, after twelve hours, or when e-AmuseLink exits). The port in the cookie's name
 // only keeps two e-AmuseLink instances from overwriting each other's cookie; neither it, SameSite nor the Host
-// check changes which servers receive it. Signing out when done limits the exposure. Keeping a credential out of
-// cookies entirely, or HTTPS, would close this gap and is left for milestone S5, with remote access.
+// check changes which servers receive it. Signing out when done limits the exposure. HTTPS alone would not close
+// this gap, since cookies are not kept apart by port: a Secure cookie still reaches an HTTPS server on another port
+// of the same host. Keeping the credential out of cookies is left for milestone S5, with remote access.
 package manage
 
 import (
@@ -46,6 +47,7 @@ import (
 
 	"github.com/StillJC/e-AmuseLink/internal/app"
 	"github.com/StillJC/e-AmuseLink/internal/config"
+	"github.com/StillJC/e-AmuseLink/internal/gameplay"
 )
 
 // Assets are files of the e-AmuseLink repository shown by the interface; main embeds them.
@@ -76,6 +78,9 @@ type Server struct {
 	log      *log.Logger
 	auth     *auth
 	pages    map[string]*template.Template
+	// Parts of pages that scripts load on their own: the Overview's gameplay section.
+	fragments *template.Template
+	gameplay  *gameplay.Service
 
 	// Set by Listen.
 	srv    *http.Server
@@ -106,6 +111,10 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	fragments, err := template.New("summary.html").Funcs(templateFuncs).ParseFS(web, "web/parts.html", "web/summary.html")
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		app:      opts.App,
 		assets:   opts.Assets,
@@ -115,6 +124,9 @@ func New(opts Options) (*Server, error) {
 		log:      log.New(opts.App.LogOutput(), "", log.LstdFlags),
 		auth:     newAuth(now),
 		pages:    pages,
+
+		fragments: fragments,
+		gameplay:  gameplay.New(opts.App),
 	}
 	s.operation.Store("")
 	return s, nil
@@ -251,11 +263,12 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// recoverPanics answers a request whose handler panicked with a plain error, and logs only the method, the path
-// (never the query or a body; access codes are never in either) and the stack, which holds function names and
-// addresses but not string contents. net/http's own recovery would log the panic's value, which could hold anything
-// the handler had; it is not logged here.
-func (s *Server) recoverPanics(next http.Handler) http.Handler {
+// recoverPanics answers a request whose handler panicked with a plain error, and logs only route, the fixed pattern
+// the handler was registered with (such as "GET /players/{id}"), and the stack, which holds function names and
+// addresses but not string contents. Nothing taken from the request is logged: not its path, query, headers or
+// body. net/http's own recovery would log the panic's value, which could hold anything the handler had; it is not
+// logged here.
+func (s *Server) recoverPanics(route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			v := recover()
@@ -265,7 +278,7 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			s.log.Printf("management page: internal error handling %s %q\n%s", r.Method, r.URL.Path, debug.Stack())
+			s.log.Printf("management page: internal error in %s\n%s", route, debug.Stack())
 			http.Error(w, "Internal error: nothing more was done. The log has details.", http.StatusInternalServerError)
 		}()
 		next.ServeHTTP(w, r)
@@ -341,38 +354,47 @@ func (s *Server) action(h func(http.ResponseWriter, *http.Request, request) stri
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+	// Each route recovers from panics under its own pattern, the label its log entry uses.
+	handle := func(pattern string, h http.Handler) { mux.Handle(pattern, s.recoverPanics(pattern, h)) }
 	static, _ := fs.Sub(web, "web/static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", s.staticFiles(static)))
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { s.serveAsset(w, r, "icon.ico") })
+	handle("GET /static/", http.StripPrefix("/static/", s.staticFiles(static)))
+	handle("GET /favicon.ico", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.serveAsset(w, r, "icon.ico") }))
 
-	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("POST /login", s.login)
-	mux.HandleFunc("POST /login/link", s.newLink)
-	mux.HandleFunc("POST /logout", s.action(s.logout))
+	handle("GET /login", http.HandlerFunc(s.loginPage))
+	handle("POST /login", http.HandlerFunc(s.login))
+	handle("POST /login/link", http.HandlerFunc(s.newLink))
+	handle("POST /logout", s.action(s.logout))
 
-	mux.HandleFunc("GET /{$}", s.page(s.overview))
-	mux.HandleFunc("GET /config", s.page(s.configPage))
-	mux.HandleFunc("GET /database", s.page(s.databasePage))
-	mux.HandleFunc("GET /database/restore", s.page(s.restorePage))
-	mux.HandleFunc("GET /cabinets", s.page(s.cabinetsPage))
-	mux.HandleFunc("GET /logs", s.page(s.logsPage))
-	mux.HandleFunc("GET /about", s.page(s.aboutPage))
-	mux.HandleFunc("GET /about/notices", s.page(s.textPage(func() string { return s.assets.Notices })))
-	mux.HandleFunc("GET /about/license", s.page(s.textPage(func() string { return s.assets.License })))
-	mux.HandleFunc("GET /shutdown", s.page(s.shutdownPage))
+	handle("GET /{$}", s.page(s.overview))
+	handle("GET /config", s.page(s.configPage))
+	handle("GET /database", s.page(s.databasePage))
+	handle("GET /database/restore", s.page(s.restorePage))
+	handle("GET /cabinets", s.page(s.cabinetsPage))
+	handle("GET /logs", s.page(s.logsPage))
+	handle("GET /about", s.page(s.aboutPage))
+	handle("GET /about/notices", s.page(s.textPage(func() string { return s.assets.Notices })))
+	handle("GET /about/license", s.page(s.textPage(func() string { return s.assets.License })))
+	handle("GET /shutdown", s.page(s.shutdownPage))
 
-	mux.HandleFunc("GET /api/status", s.api(s.statusJSON))
-	mux.HandleFunc("GET /api/logs", s.api(s.logsJSON))
+	handle("GET /games", s.page(s.gamesPage))
+	handle("GET /players", s.page(s.playersPage))
+	handle("GET /players/{id}", s.page(s.playerPage))
+	handle("GET /rankings", s.page(s.rankingsPage))
+	handle("GET /stats", s.page(s.statsPage))
 
-	mux.HandleFunc("POST /service/start", s.action(s.startService))
-	mux.HandleFunc("POST /service/stop", s.action(s.stopService))
-	mux.HandleFunc("POST /service/restart", s.action(s.restartService))
-	mux.HandleFunc("POST /config", s.action(s.saveConfig))
-	mux.HandleFunc("POST /database/backup", s.action(s.backup))
-	mux.HandleFunc("POST /database/check", s.action(s.check))
-	mux.HandleFunc("POST /database/restore", s.action(s.restore))
-	mux.HandleFunc("POST /shutdown", s.action(s.shutdownApp))
-	return s.guard(s.recoverPanics(mux))
+	handle("GET /api/status", s.api(s.statusJSON))
+	handle("GET /api/gameplay", s.api(s.gameplaySummary))
+	handle("GET /api/logs", s.api(s.logsJSON))
+
+	handle("POST /service/start", s.action(s.startService))
+	handle("POST /service/stop", s.action(s.stopService))
+	handle("POST /service/restart", s.action(s.restartService))
+	handle("POST /config", s.action(s.saveConfig))
+	handle("POST /database/backup", s.action(s.backup))
+	handle("POST /database/check", s.action(s.check))
+	handle("POST /database/restore", s.action(s.restore))
+	handle("POST /shutdown", s.action(s.shutdownApp))
+	return s.guard(mux)
 }
 
 // run runs one operation of the interface, unless another is running or the application is shutting down; it

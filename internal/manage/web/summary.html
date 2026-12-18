@@ -1,0 +1,17 @@
+{{define "summary"}}{{if .Problem}}<p>{{.Problem}}</p>{{else}}{{with .Summary}}
+<div class="tiles">
+  <div class="tile"><b>{{num .TotalRecords}}</b><span>result records</span></div>
+  <div class="tile"><b>{{num .TotalProfiles}}</b><span>profiles</span></div>
+  <div class="tile"><b>{{.ActiveGames}}</b><span>of 10 games with records</span></div>
+</div>
+{{if .ActiveGames}}<h3>Latest recorded results</h3>
+<p class="hint">The last result stored for each game with records. Games are listed in their own order: no times are recorded, so results of different games cannot be put in order.</p>
+<div class="table"><table>
+  <thead><tr><th>Game</th><th>Player</th><th>Song · chart</th><th class="n">Score</th><th class="n">Records</th></tr></thead>
+  <tbody>{{range .Games}}{{if .Active}}<tr><td><a href="/stats?game={{.Game.Key}}">{{.Game.Title}}</a></td>
+    <td>{{with .Latest}}{{template "player" .Player}}{{else}}<span class="hint">named records only</span>{{end}}</td>
+    <td>{{with .Latest}}{{if ne .Course -1}}Course {{.Course}}{{else}}{{.Song}}{{end}} · {{.Chart}}{{end}}</td>
+    <td class="n">{{with .Latest}}{{num .Score}}{{end}}</td><td class="n">{{num .Records}}{{if .Named}} + {{num .Named}} named{{end}}</td></tr>{{end}}{{end}}</tbody>
+</table></div>{{else}}<p class="hint">No game has stored a result yet.</p>{{end}}
+<p class="hint">Counted {{clock .At}}; counts are kept for 30 seconds. <a href="/games">All games</a></p>
+{{end}}{{end}}{{end}}

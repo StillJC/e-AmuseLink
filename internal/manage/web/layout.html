@@ -15,6 +15,10 @@
   {{if .Signed}}
   <nav aria-label="Sections">
     <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Overview</a>
+    <a href="/games" {{if eq .Nav "games"}}aria-current="page"{{end}}>Games</a>
+    <a href="/players" {{if eq .Nav "players"}}aria-current="page"{{end}}>Players</a>
+    <a href="/rankings" {{if eq .Nav "rankings"}}aria-current="page"{{end}}>Rankings</a>
+    <a href="/stats" {{if eq .Nav "stats"}}aria-current="page"{{end}}>Statistics</a>
     <a href="/config" {{if eq .Nav "config"}}aria-current="page"{{end}}>Configuration</a>
     <a href="/database" {{if eq .Nav "database"}}aria-current="page"{{end}}>Database</a>
     <a href="/cabinets" {{if eq .Nav "cabinets"}}aria-current="page"{{end}}>Cabinets</a>

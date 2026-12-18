@@ -22,6 +22,7 @@ import (
 	"github.com/StillJC/e-AmuseLink/internal/app"
 	"github.com/StillJC/e-AmuseLink/internal/config"
 	"github.com/StillJC/e-AmuseLink/internal/database"
+	"github.com/StillJC/e-AmuseLink/internal/gameplay"
 )
 
 //go:embed web
@@ -35,17 +36,56 @@ const (
 )
 
 var pageNames = []string{"login", "overview", "config", "database", "restore", "cabinets", "logs", "about", "text",
-	"shutdown", "stopped"}
+	"shutdown", "stopped", "games", "players", "player", "rankings", "stats", "unavailable"}
+
+var templateFuncs = template.FuncMap{
+	"clock":    func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
+	"duration": duration,
+	"size":     size,
+	"num":      num,
+	"results": func(g *gameplay.Game, rows []gameplay.Result, rank, player bool) resultsView {
+		return resultsView{Game: g, Rows: rows, Rank: rank, Player: player}
+	},
+}
+
+// resultsView is what the results template shows: which columns depend on the game's family.
+type resultsView struct {
+	Game         *gameplay.Game
+	Rows         []gameplay.Result
+	Rank, Player bool
+}
+
+// num writes a count, int or int64, with thousands separators.
+func num(v any) string {
+	var n int64
+	switch x := v.(type) {
+	case int64:
+		n = x
+	case int:
+		n = int64(x)
+	case uint64:
+		n = int64(x)
+	}
+	s := strconv.FormatInt(n, 10)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
+}
 
 func parsePages() (map[string]*template.Template, error) {
-	funcs := template.FuncMap{
-		"clock":    func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
-		"duration": duration,
-		"size":     size,
-	}
 	pages := map[string]*template.Template{}
 	for _, name := range pageNames {
-		t, err := template.New("layout.html").Funcs(funcs).ParseFS(web, "web/layout.html", "web/"+name+".html")
+		t, err := template.New("layout.html").Funcs(templateFuncs).ParseFS(web, "web/layout.html", "web/parts.html", "web/"+name+".html")
 		if err != nil {
 			return nil, err
 		}

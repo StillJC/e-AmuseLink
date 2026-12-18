@@ -1,0 +1,25 @@
+{{define "content"}}{{with .Data}}
+<p class="hint">Rankings of the results stored by this e-AmuseLink, for one game and one chart at a time; never across games, instruments or generations. Equal values share a rank, and the one recorded first is listed first.</p>
+<form method="get" class="filters card">
+  <label for="game">Game</label>
+  <select id="game" name="game">{{range .Games}}<option value="{{.Key}}" {{if eq .Key $.Data.Game.Key}}selected{{end}}>{{.Title}}</option>{{end}}</select>
+  <button type="submit" class="quiet">Change game</button>
+</form>
+{{if .Empty}}<section class="card"><p>{{.Game.Title}} has no results to rank yet.</p></section>{{else}}{{with .Ranking}}
+<form method="get" class="filters card">
+  <input type="hidden" name="game" value="{{$.Data.Game.Key}}">
+  <label for="chart">Chart</label>
+  <select id="chart" name="chart">{{range $.Data.Charts}}<option value="{{.Value}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <label for="mode">Entries</label>
+  <select id="mode" name="mode">{{range $.Data.Game.Modes}}<option value="{{.}}" {{if eq . $.Data.Ranking.Query.Mode}}selected{{end}}>{{if eq . "best"}}Best result of each card player{{else if eq . "all"}}Every result, guests included{{else if eq . "named"}}Named ranking records{{else}}Anonymous results{{end}}</option>{{end}}</select>
+  {{if gt (len $.Data.Game.Metrics) 1}}<label for="metric">By</label>
+  <select id="metric" name="metric">{{range $.Data.Game.Metrics}}<option value="{{.}}" {{if eq . $.Data.Ranking.Query.Metric}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  <button type="submit">Show</button>
+</form>
+{{if $.Data.Capped}}<p class="hint">This game has more charts with results than the list shows; it holds the first 5,000.</p>{{end}}
+<p class="hint">{{if eq .Query.Mode "best"}}Each card player once, with the result that is their best by {{.Query.Metric}}; the other values are from that result. Results without a card are left out: nothing tells which guest is which.{{else if eq .Query.Mode "all"}}Every stored result, including repeats by the same player and results without a card.{{else if eq .Query.Mode "named"}}The names players entered for the game's ranking. Each record is its own entry: a name is not an account, and the same name can be different people.{{else}}Results the game stored without a name or card.{{end}} The chart's numbers are the game's own; song titles and difficulty names are not known to e-AmuseLink.</p>
+{{if .Rows}}{{template "results" (results $.Data.Game .Rows true true)}}
+<p class="hint">{{num .Total}} entr{{if eq .Total 1}}y{{else}}ies{{end}}.</p>
+{{template "pager" $.Data.Pager}}{{else}}<section class="card"><p>No entries for this chart and selection.</p></section>{{end}}
+{{end}}{{end}}
+{{end}}{{end}}

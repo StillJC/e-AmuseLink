@@ -1268,15 +1268,17 @@ func TestBackupsFolderMustNotBeALink(t *testing.T) {
 func TestPanicsAreNotLoggedWithTheirValue(t *testing.T) {
 	e := newEnv(t, false)
 	const secret = "session-id-that-must-not-be-logged"
-	h := e.s.recoverPanics(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }))
+	h := e.s.recoverPanics("GET /players/{id}", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }))
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/database/restore?name="+secret, nil))
+	// Neither the path nor the query is logged: only the route's fixed pattern.
+	const pathSecret = "path-text-that-must-not-be-logged"
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/players/"+pathSecret+"?name="+secret, nil))
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), secret) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	logs := strings.Join(e.a.RecentLogs(), "\n")
-	if !strings.Contains(logs, `management page: internal error handling GET "/database/restore"`) ||
-		strings.Contains(logs, secret) {
+	if !strings.Contains(logs, "management page: internal error in GET /players/{id}") ||
+		strings.Contains(logs, secret) || strings.Contains(logs, pathSecret) {
 		t.Fatalf("log:\n%s", logs)
 	}
 }

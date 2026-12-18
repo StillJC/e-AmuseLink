@@ -12,7 +12,7 @@ eamold's code as published upstream stays under The Unlicense: anyone may take i
 
 ## Third-party components
 
-The Go modules linked into e-AmuseLink are listed with their licenses in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). All are under licenses that may be combined with AGPL-3.0 (MIT, BSD, Apache-2.0). A binary distribution must carry their license texts; release packaging (milestone S4) is to include them.
+The Go modules linked into e-AmuseLink are listed with their licenses in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). All are under licenses that may be combined with AGPL-3.0 (MIT, BSD, Apache-2.0). A binary distribution must carry their license texts.
 
 ## Corresponding Source
 
@@ -29,7 +29,3 @@ The policy:
 ## Trademarks and affiliation
 
 e-AmuseLink is an independent project, not affiliated with, endorsed by, or sponsored by Konami. Game, service and model names are used only to identify the games the server is compatible with.
-
-## ArcadeDuck
-
-ArcadeDuck is a separate project with its own license, which this repository does not change. ArcadeDuck does not include or require e-AmuseLink.

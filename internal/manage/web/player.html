@@ -1,0 +1,25 @@
+{{define "content"}}{{with .Data}}{{$f := .Game.Family}}
+<section class="card">
+  <dl class="facts">
+    <dt>Game</dt><dd>{{.Game.Title}}</dd>
+    <dt>Card</dt><dd><code>{{.Player.Masked}}</code></dd>
+    <dt>Skill</dt><dd>{{num .Skill}} <span class="hint inline">{{if .SkillStored}}as stored in the profile{{else}}not stored by this game; computed as the game does, from the 30 highest-scoring cleared results{{end}}</span></dd>
+    <dt>Result records</dt><dd>{{num .Results}}</dd>
+    {{if .Recovery}}<dt>recovery</dt><dd>{{.Recovery}}</dd>{{end}}
+    {{if .PuzzleNo}}<dt>Current puzzle</dt><dd>{{.PuzzleNo}}</dd>{{end}}
+    <dt>Status</dt><dd>{{if .Expired}}Expired: the game is told this card is inactive{{else}}Active{{end}}</dd>
+  </dl>
+  <p class="hint">Read only. The name is what the player entered; other games keep their own profiles for the same card.</p>
+</section>
+<h2>Latest recorded results</h2>
+<p class="hint">Newest first, by the order results were stored; the original protocol records no times. At most 20.</p>
+{{if .Latest}}{{template "results" (results .Game .Latest false false)}}{{else}}<p>No results recorded.</p>{{end}}
+<h2>Personal bests</h2>
+<p class="hint">The highest score on each {{if $f.Course}}song or course{{else}}song{{end}} and {{$f.ChartLabel}}, the first of equal ones; its other values are from the same result.{{if gt .BestsTotal (len .Bests)}} The first {{len .Bests}} of {{num .BestsTotal}}.{{end}}</p>
+{{if .Bests}}{{template "results" (results .Game .Bests false false)}}{{else}}<p>No results recorded.</p>{{end}}
+{{if $f.Puzzles}}<h2>Puzzle progress</h2>
+{{if .Puzzles}}<div class="table card"><table><thead><tr><th>{{$f.PuzzleNo}}</th><th>flags</th><th>{{$f.PuzzleSub}}</th></tr></thead><tbody>{{range .Puzzles}}<tr><td>{{.Number}}</td><td>{{.Flags}}</td><td>{{.Second}}</td></tr>{{end}}</tbody></table></div>
+<p class="hint">The values as stored; what each bit means is the game's.</p>{{else}}<p>None stored.</p>{{end}}{{end}}
+{{if $f.Ex}}<h2>EX challenges</h2>
+{{if .Ex}}<div class="table card"><table><thead><tr><th>EX challenge</th><th>Seen</th><th>Cleared</th><th>Serial</th></tr></thead><tbody>{{range .Ex}}<tr><td>{{.ExID}}</td><td>{{.Seen}}</td><td>{{.Clear}}</td><td>{{.Serial}}</td></tr>{{end}}</tbody></table></div>{{else}}<p>None stored.</p>{{end}}{{end}}
+{{end}}{{end}}

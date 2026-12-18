@@ -62,6 +62,29 @@
     }, 5000);
   }
 
+  // Overview: the gameplay section, loaded once after the page and again on request. It is an HTML fragment that
+  // the server prepared with its templates, which escape everything stored; it reads the database, so it is not
+  // part of the status polled every 5 seconds.
+  var gameplay = document.getElementById("gameplay");
+  if (gameplay) {
+    var content = gameplay.querySelector("[data-field=content]");
+    var again = gameplay.querySelector("[data-field=refresh]");
+    var load = function () {
+      again.disabled = true;
+      fetch(gameplay.dataset.fragment, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        if (r.status === 401) { location.href = "/login"; return null; }
+        if (!r.ok) { throw new Error(r.status); }
+        return r.text();
+      }).then(function (html) {
+        if (html !== null) { content.innerHTML = html; }
+      }, function () {
+        content.textContent = "The records could not be counted just now.";
+      }).then(function () { again.hidden = false; again.disabled = false; });
+    };
+    again.addEventListener("click", load);
+    load();
+  }
+
   // Logs: newest lines in view, and refreshed every 5 seconds while "Refresh" is ticked.
   var log = document.getElementById("log");
   if (log) {
