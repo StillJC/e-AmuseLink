@@ -167,8 +167,25 @@ func Listen(o Options) (*Server, error) {
 	return s, nil
 }
 
-// track keeps the connections that have not sent a request yet, and closes one that arrives during Shutdown.
+// track keeps the connections that have not sent a request yet, closes one that arrives during Shutdown, and counts
+// failed handshakes.
+//
+// A failed handshake is counted from the connection itself: closed with its TLS handshake not complete. net/http's
+// own messages are not relied on, since which failures it reports differs between Go versions (before Go 1.23 a
+// plain HTTP request to the TLS port is answered 400 without a message). Each connection closes once, so each
+// failure is counted once; connections closed by Shutdown are not counted.
 func (s *Server) track(c net.Conn, st http.ConnState) {
+	if st == http.StateClosed {
+		if tc, ok := c.(*tls.Conn); ok && !tc.ConnectionState().HandshakeComplete {
+			s.newMu.Lock()
+			closing := s.closing
+			s.newMu.Unlock()
+			if !closing {
+				s.handshakeFailures.Add(1)
+				s.logCategory(catHandshake)
+			}
+		}
+	}
 	s.newMu.Lock()
 	defer s.newMu.Unlock()
 	if st != http.StateNew {
@@ -294,7 +311,8 @@ func (c *clientState) done() {
 
 // errorLog receives the HTTP server's own messages. Their text is never logged: net/http's messages can quote what a
 // client sent (protocols it offered, malformed request parts) and name its address. Each message is sorted into a
-// category by its fixed prefix, counted, and the category's fixed description logged at most once a minute.
+// category by its fixed prefix, counted, and the category's fixed description logged at most once a minute. Its
+// handshake messages are ignored: failed handshakes are counted and logged from the connections (see track).
 type errorLog struct{ s *Server }
 
 // Categories of the HTTP server's messages. Their descriptions are the only text logged.
@@ -328,16 +346,20 @@ func category(msg string) int {
 func (e errorLog) Write(p []byte) (int, error) {
 	cat := category(string(p))
 	if cat == catHandshake {
-		e.s.handshakeFailures.Add(1)
-	} else {
-		e.s.serverErrors.Add(1)
+		return len(p), nil // counted from the connection, see track
 	}
-	now := e.s.now().Unix()
-	last := e.s.lastLogged[cat].Load()
-	if now-last >= 60 && e.s.lastLogged[cat].CompareAndSwap(last, now) {
-		e.s.log.Printf("remote: %s; further ones this minute are counted, not logged", categoryText[cat])
-	}
+	e.s.serverErrors.Add(1)
+	e.s.logCategory(cat)
 	return len(p), nil
+}
+
+// logCategory logs a category's fixed description, at most once a minute.
+func (s *Server) logCategory(cat int) {
+	now := s.now().Unix()
+	last := s.lastLogged[cat].Load()
+	if now-last >= 60 && s.lastLogged[cat].CompareAndSwap(last, now) {
+		s.log.Printf("remote: %s; further ones this minute are counted, not logged", categoryText[cat])
+	}
 }
 
 // limitListener accepts at most n connections at once; Accept waits while n are open.

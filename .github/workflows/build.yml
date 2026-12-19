@@ -10,12 +10,22 @@ on:
     branches: [ "main" ]
   pull_request:
 
+# Two Go versions are tested: the oldest supported (go.mod's go line) and the one that builds the distribution
+# packages (docs/PACKAGING.md). Change PACKAGE_GO and the matrix entry together.
+env:
+  PACKAGE_GO: '1.27.5'
+  GOTOOLCHAIN: local
+
 jobs:
   tests:
     strategy:
+      # Every platform and Go version reports on its own; one failing does not cancel the others.
+      fail-fast: false
       matrix:
         os: [ ubuntu-latest, windows-latest ]
+        go: [ '1.22.3', '1.27.5' ]
     runs-on: ${{ matrix.os }}
+    name: tests (${{ matrix.os }}, Go ${{ matrix.go }})
 
     steps:
       - uses: actions/checkout@v4
@@ -23,15 +33,21 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go }}
+
+      - name: Check the Go versions tested are the supported minimum and the packaging toolchain
+        shell: bash
+        run: |
+          grep -qx 'go ${{ matrix.go }}' go.mod || [ '${{ matrix.go }}' = "$PACKAGE_GO" ] || {
+            echo "Go ${{ matrix.go }} is neither go.mod's version nor PACKAGE_GO ($PACKAGE_GO)"; exit 1; }
 
       - uses: sqlc-dev/setup-sqlc@v4
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.go == env.PACKAGE_GO
         with:
           sqlc-version: '1.26.0'
 
       - name: Check generated sqlc code is current
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.go == env.PACKAGE_GO
         run: sqlc diff
 
       - name: Vet
@@ -40,8 +56,8 @@ jobs:
       - name: Test
         run: go test ./...
 
-  # The packages are made exactly as on a developer's machine: one command, the same build for every platform.
-  # macOS is not packaged until it can be tested on macOS.
+  # The packages are made exactly as on a developer's machine: one command, the same build for every platform, with
+  # the same Go version as the distribution packages. macOS is not packaged until it can be tested on macOS.
   package:
     needs: [ tests ]
     runs-on: ubuntu-latest
@@ -52,7 +68,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.PACKAGE_GO }}
 
       # The dependencies are exactly those in go.mod and go.sum; the packaging tool builds with -mod=readonly.
       - name: Package

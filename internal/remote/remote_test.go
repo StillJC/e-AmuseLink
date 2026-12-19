@@ -379,12 +379,8 @@ func TestFailedHandshakesAreCountedWithoutAddresses(t *testing.T) {
 	if _, err := get(&http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: noCert}}, ts); err == nil {
 		t.Fatal("a client without a certificate was served")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for ts.Stats().HandshakeFailures < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := ts.Stats().HandshakeFailures; n < 2 {
-		t.Fatalf("%d handshake failures counted", n)
+	if n := waitCount(ts, 2); n != 2 {
+		t.Fatalf("%d handshake failures counted, want 2", n)
 	}
 	if strings.Contains(ts.logs.String(), "127.0.0.1") || strings.Count(ts.logs.String(), "TLS handshake") != 1 {
 		t.Fatalf("log: %q", ts.logs.String())

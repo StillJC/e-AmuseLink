@@ -90,7 +90,8 @@ Packaging the same source twice with the same Go toolchain gives byte-identical 
 command. This was checked on Windows from Git Bash and from PowerShell 5.1. Known limits:
 
 - **Different Go toolchains** give different executables. `BUILD-INFO.txt` records the toolchain. Use the same Go
-  version to reproduce a package.
+  version to reproduce a package. The distribution packages are built with Go 1.27.5; CI packages with the same
+  version and runs the tests with it and with the oldest supported version, go.mod's (1.22.3), on Linux and Windows.
 - **The packaging host's operating system** does not enter the executables (`-trimpath`, no cgo, fixed `GOAMD64` and
   `GOARM64`). Packaging the same source on Linux has not been checked yet.
 - **A modified working tree** is reproducible from the source archive's tree, not from a commit.

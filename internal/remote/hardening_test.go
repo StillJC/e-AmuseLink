@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -771,20 +772,100 @@ func TestErrorLogRecordsOnlyFixedCategories(t *testing.T) {
 			t.Errorf("the log holds %q:\n%s", v, logs)
 		}
 	}
-	for _, want := range []string{categoryText[catHandshake], categoryText[catAccept], categoryText[catPanic],
-		categoryText[catOther]} {
+	for _, want := range []string{categoryText[catAccept], categoryText[catPanic], categoryText[catOther]} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("category %q not logged", want)
 		}
 	}
-	if st := ts.Stats(); st.HandshakeFailures != 1 || st.ServerErrors != 4 {
+	// net/http's handshake messages are neither counted nor logged: failed handshakes are counted once, from the
+	// connection (TestHandshakeFailuresAreCountedOnceEach).
+	if strings.Contains(logs, categoryText[catHandshake]) {
+		t.Error("a handshake message of net/http was logged")
+	}
+	if st := ts.Stats(); st.HandshakeFailures != 0 || st.ServerErrors != 4 {
 		t.Errorf("counts %+v", st)
 	}
 	// Each category is logged at most once a minute; the rest are counted.
 	before := strings.Count(ts.logs.String(), "\n")
-	el.Write([]byte("http: TLS handshake error from 203.0.113.77:1: EOF\n"))
-	if strings.Count(ts.logs.String(), "\n") != before || ts.Stats().HandshakeFailures != 2 {
-		t.Error("a second handshake failure within the minute was logged or not counted")
+	el.Write([]byte("http: Accept error: accept tcp 203.0.113.77:443: too many open files; retrying in 5ms\n"))
+	if strings.Count(ts.logs.String(), "\n") != before || ts.Stats().ServerErrors != 5 {
+		t.Error("a second accept error within the minute was logged or not counted")
+	}
+}
+
+// waitCount waits until n handshake failures are counted, then a little longer, and reports the count: exactly n
+// shows each failure counted once.
+func waitCount(ts *testServer, n uint64) uint64 {
+	deadline := time.Now().Add(5 * time.Second)
+	for ts.Stats().HandshakeFailures < n && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	return ts.Stats().HandshakeFailures
+}
+
+// Every kind of failed handshake is counted exactly once, whatever net/http logs about it (which differs between Go
+// versions); completed handshakes, connections closed by Shutdown and served requests are not counted.
+func TestHandshakeFailuresAreCountedOnceEach(t *testing.T) {
+	ts := startTestServer(t, 0, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	// Not failures: a served request, and a connection that completes its handshake and closes without a request.
+	if _, err := get(&http.Client{Timeout: 5 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: clientConfig(t, ts.cred, "localhost")}}, ts); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := tls.Dial("tcp", ts.Address(), clientConfig(t, ts.cred, "localhost"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle.Write([]byte{}) // TLS 1.3: the client's certificate reaches the server with its first write
+	idle.Close()
+	if n := waitCount(ts, 0); n != 0 {
+		t.Fatalf("%d failures counted for a request and a completed handshake", n)
+	}
+
+	// Failures, one of each kind.
+	plain, _ := net.Dial("tcp", ts.Address()) // plain HTTP: before Go 1.23, net/http logs nothing for it
+	plain.Write([]byte("POST / HTTP/1.0\r\n\r\n"))
+	plain.Read(make([]byte, 256))
+	plain.Close()
+	silent, _ := net.Dial("tcp", ts.Address()) // closed before a word
+	silent.Close()
+	junk, _ := net.Dial("tcp", ts.Address()) // not TLS, not HTTP
+	junk.Write([]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+	junk.Read(make([]byte, 64))
+	junk.Close()
+	noCert := clientConfig(t, ts.cred, "localhost")
+	noCert.Certificates = nil
+	if c, err := tls.Dial("tcp", ts.Address(), noCert); err == nil {
+		c.Read(make([]byte, 1))
+		c.Close()
+	}
+	untrusting := clientConfig(t, ts.cred, "localhost")
+	untrusting.RootCAs = x509.NewCertPool() // the client refuses the server
+	if c, err := tls.Dial("tcp", ts.Address(), untrusting); err == nil {
+		c.Close()
+		t.Fatal("an untrusted server was accepted")
+	}
+	if n := waitCount(ts, 5); n != 5 {
+		t.Fatalf("%d failures counted for 5 failed handshakes", n)
+	}
+
+	// A handshake still open when the server stops is closed by Shutdown and not counted.
+	stalled, _ := net.Dial("tcp", ts.Address())
+	time.Sleep(100 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ts.Shutdown(ctx)
+	stalled.Close()
+	if n := waitCount(ts, 5); n != 5 {
+		t.Errorf("%d failures counted after Shutdown, want 5", n)
+	}
+	if got := strings.Count(ts.logs.String(), categoryText[catHandshake]); got != 1 {
+		t.Errorf("handshake category logged %d times in the minute, want 1", got)
+	}
+	if strings.Contains(ts.logs.String(), "127.0.0.1") {
+		t.Errorf("log names an address: %q", ts.logs.String())
 	}
 }
 
@@ -809,12 +890,8 @@ func TestHandshakeFailureTextIsNotLogged(t *testing.T) {
 	raw.Write([]byte("POST / HTTP/1.0\r\nX-Card: E004010000ABCDEF\r\n\r\n"))
 	raw.Read(make([]byte, 512))
 	raw.Close()
-	deadline := time.Now().Add(2 * time.Second)
-	for ts.Stats().HandshakeFailures < 2 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if ts.Stats().HandshakeFailures < 2 {
-		t.Fatalf("handshake failures not counted: %+v", ts.Stats())
+	if n := waitCount(ts, 2); n != 2 {
+		t.Fatalf("%d handshake failures counted, want 2: %+v", n, ts.Stats())
 	}
 	for _, v := range sensitive {
 		if strings.Contains(ts.logs.String(), v) {
