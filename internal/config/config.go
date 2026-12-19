@@ -36,6 +36,16 @@ type Config struct {
 		Port int    `yaml:"port"`
 	} `yaml:"management"`
 
+	// The listener for other computers: TLS, open only to clients holding a credential this server issued. Off
+	// unless enabled; a file without this section has it off. See docs/REMOTE.md.
+	Remote struct {
+		Enabled bool   `yaml:"enabled"`
+		Host    string `yaml:"host"`
+		Port    int    `yaml:"port"`
+		// The host names and addresses clients connect with, which the server's certificate names.
+		Names []string `yaml:"names"`
+	} `yaml:"remote"`
+
 	Database struct {
 		Driver     string `yaml:"driver"`
 		DataSource string `yaml:"datasource"`
@@ -96,6 +106,14 @@ eemall_shopserver:
 
 static:
   expose_folders: false
+
+# Remote connections from other computers, off by default. Only clients holding a credential from this server
+# are accepted, over TLS; the management page stays on this computer. See docs/REMOTE.md before enabling.
+# remote:
+#   enabled: true
+#   host: "0.0.0.0" # The address to listen on: one of this computer's, or 0.0.0.0 or :: for all
+#   port: 8443
+#   names: ["server.example.lan", "192.168.1.20"] # The names and addresses clients connect with
 `
 
 // The management interface's address when the configuration does not give one.
@@ -200,6 +218,10 @@ func (c *Config) Validate() (warnings []string, err error) {
 		bad("database.datasource %q: %v", c.Database.DataSource, err)
 	}
 
+	if c.Remote.Enabled {
+		c.validateRemote(bad)
+	}
+
 	if err := checkHost(c.EemallShopServer.ServerAddress, true); err != nil {
 		bad("eemall_shopserver.server_addr %q: %v", c.EemallShopServer.ServerAddress, err)
 	}
@@ -235,6 +257,59 @@ func CheckServerHost(host string) error {
 	}
 	if b := a.As4(); b == [4]byte{127, 0, 0, 0} || b == [4]byte{127, 255, 255, 255} {
 		return errors.New("127.0.0.0 and 127.255.255.255 are not host addresses; use one such as 127.0.0.1")
+	}
+	return nil
+}
+
+// The most names the server's certificate is given.
+const maxRemoteNames = 16
+
+func (c *Config) validateRemote(bad func(string, ...any)) {
+	if a, err := netip.ParseAddr(c.Remote.Host); err != nil || a.Zone() != "" || a.String() != c.Remote.Host {
+		bad("remote.host %q: must be an IP address of this computer, or 0.0.0.0 or :: for all of them", c.Remote.Host)
+	}
+	switch {
+	case c.Remote.Port < 1 || c.Remote.Port > 65535:
+		bad("remote.port %d: must be 1 to 65535", c.Remote.Port)
+	case c.Remote.Port == c.Server.Port:
+		bad("remote.port %d: the game service uses that port on this computer; choose another", c.Remote.Port)
+	case c.Remote.Port == c.Management.Port:
+		bad("remote.port %d: the management page uses that port; choose another", c.Remote.Port)
+	}
+	if len(c.Remote.Names) == 0 || len(c.Remote.Names) > maxRemoteNames {
+		bad("remote.names: give 1 to %d host names or addresses that clients connect with", maxRemoteNames)
+	}
+	seen := map[string]bool{}
+	for _, n := range c.Remote.Names {
+		if err := checkRemoteName(n); err != nil {
+			bad("remote.names %q: %v", n, err)
+		} else if seen[strings.ToLower(n)] {
+			bad("remote.names %q: given twice", n)
+		}
+		seen[strings.ToLower(n)] = true
+	}
+}
+
+// checkRemoteName accepts a DNS host name or an IP address, as a certificate names a server.
+func checkRemoteName(n string) error {
+	if a, err := netip.ParseAddr(n); err == nil {
+		if a.Zone() != "" || a.String() != n {
+			return errors.New("write the address in its usual form, without a zone")
+		}
+		return nil
+	}
+	if len(n) > 253 {
+		return errors.New("too long for a host name")
+	}
+	for _, label := range strings.Split(n, ".") {
+		if len(label) < 1 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return errors.New("must be a host name (letters, digits and dashes, in dot-separated parts) or an IP address")
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+				return errors.New("must be a host name (letters, digits and dashes, in dot-separated parts) or an IP address")
+			}
+		}
 	}
 	return nil
 }

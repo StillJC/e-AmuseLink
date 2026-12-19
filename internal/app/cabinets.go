@@ -19,7 +19,12 @@ import (
 // the first four fields of the model string when they have the form of one (see logsafe.Model), and SourceID is
 // kept only when it is a PCBID as the games make it, 20 upper-case hex digits ("0140", the family byte, six serial
 // bytes and the check byte). Requests with any other source ID count toward one entry per model with SourceID "".
+//
+// Client is the remote client credential the cabinet's requests came with, "" for this computer. It says which
+// authorized client sent them, not which cabinet: one client can serve several cabinets, and the same reported
+// cabinet seen through two clients is two entries.
 type Cabinet struct {
+	Client    string
 	Model     string
 	SourceID  string
 	FirstSeen time.Time
@@ -46,7 +51,7 @@ func newCabinetTracker() *cabinetTracker {
 	return &cabinetTracker{cabinets: map[string]*Cabinet{}, now: time.Now}
 }
 
-func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, call string, ok bool) {
+func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, client string, call string, ok bool) {
 	t.requests.Add(1)
 	if !ok {
 		t.failures.Add(1)
@@ -57,7 +62,7 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 	if !pcbid.MatchString(srcid) {
 		srcid = ""
 	}
-	key := modelLabel + "\x00" + srcid
+	key := client + "\x00" + modelLabel + "\x00" + srcid
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -73,7 +78,7 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 			}
 			delete(t.cabinets, oldest)
 		}
-		c = &Cabinet{Model: modelLabel, SourceID: srcid, FirstSeen: now}
+		c = &Cabinet{Client: client, Model: modelLabel, SourceID: srcid, FirstSeen: now}
 		t.cabinets[key] = c
 	}
 	c.LastSeen = now

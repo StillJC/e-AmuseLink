@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/StillJC/e-AmuseLink/internal/database"
 	"github.com/StillJC/e-AmuseLink/internal/datadir"
 	"github.com/StillJC/e-AmuseLink/internal/logfile"
+	"github.com/StillJC/e-AmuseLink/internal/remote"
 )
 
 type State string
@@ -72,9 +74,16 @@ type App struct {
 	wrapListener func(net.Listener) net.Listener
 
 	// Resources of a started instance; owned by op.
-	db       *database.Handle
-	srv      *http.Server
-	serveEnd chan struct{}
+	db        *database.Handle
+	srv       *http.Server
+	serveEnd  chan struct{}
+	remote    *remote.Server // nil unless remote connections are enabled
+	remoteEnd chan struct{}
+
+	// The remote clients' authority and credentials list, read when first needed. remoteMu is taken after op, never
+	// held while waiting for requests, so that revoking a credential does not wait for a backup.
+	remoteMu sync.Mutex
+	registry *remote.Registry
 
 	statusMu sync.Mutex
 	status   Status
@@ -110,6 +119,8 @@ type Status struct {
 	Failures uint64 // of those, ones a service call failed in
 	// Cabinets recently seen in requests, most recent first. See Cabinet.
 	Cabinets []Cabinet
+	Remote   RemoteStatus
+	remote   *remote.Server
 }
 
 // Open takes ownership of the data folder: it makes it if needed, locks it, opens the log, and writes the default
@@ -241,6 +252,10 @@ func (a *App) Status() Status {
 	s.Requests = a.cabinets.requests.Load()
 	s.Failures = a.cabinets.failures.Load()
 	s.Cabinets = a.cabinets.snapshot()
+	if s.remote != nil {
+		st := s.remote.Stats()
+		s.Remote.HandshakeFailures, s.Remote.NotAuthorized = st.HandshakeFailures, st.NotAuthorized
+	}
 	return s
 }
 
@@ -299,12 +314,13 @@ func (a *App) start(ctx context.Context) error {
 		return cause
 	}
 
-	srv, err := newGameServer(cfg, db.DB, a.dir.Path, a.cabinets, a.log, a.logOut)
+	srv, remoteHandler, err := newGameServer(cfg, db.DB, a.dir.Path, dbPath, a.cabinets, a.log, a.logOut)
 	if err != nil {
 		return closeDB(err)
 	}
 	if a.wrapHandler != nil {
 		srv.Handler = a.wrapHandler(srv.Handler)
+		remoteHandler = a.wrapHandler(remoteHandler)
 	}
 
 	address := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
@@ -316,10 +332,23 @@ func (a *App) start(ctx context.Context) error {
 		ln = a.wrapListener(ln)
 	}
 
+	var rsrv *remote.Server
+	var rstatus RemoteStatus
+	if cfg.Remote.Enabled {
+		rsrv, rstatus, err = a.listenRemote(cfg, remoteHandler)
+		if err != nil {
+			ln.Close()
+			return closeDB(err)
+		}
+	}
+
 	// Running is recorded before serving starts, so that a failure as soon as it starts is recorded after it, never
-	// overwritten by it.
-	end := make(chan struct{})
-	a.db, a.srv, a.serveEnd = db, srv, end
+	// overwritten by it. end, which Ended returns, is closed when either listener stops serving; gameEnd when the
+	// game service's has.
+	end, gameEnd := make(chan struct{}), make(chan struct{})
+	var endOnce sync.Once
+	ended := func() { endOnce.Do(func() { close(end) }) }
+	a.db, a.srv, a.serveEnd = db, srv, gameEnd
 	bound := ln.Addr().String()
 	a.setStatus(func(s *Status) {
 		s.State = Running
@@ -330,6 +359,8 @@ func (a *App) start(ctx context.Context) error {
 		s.StartedAt = time.Now()
 		s.ConfigDigest = configDigest
 		s.ended = end
+		s.Remote = rstatus
+		s.remote = rsrv
 	})
 	a.log.Printf("game service listening on %s; games are told to use %s", bound, cfg.Server.ServicesUrl)
 
@@ -339,8 +370,22 @@ func (a *App) start(ctx context.Context) error {
 			a.log.Printf("game service stopped serving: %v", err)
 			a.setStatus(func(s *Status) { s.State = Failed; s.LastError = err.Error() })
 		}
-		close(end)
+		ended()
+		close(gameEnd)
 	}()
+	if rsrv != nil {
+		a.remote, a.remoteEnd = rsrv, make(chan struct{})
+		a.log.Printf("remote connections accepted on %s, from authorized clients only", rsrv.Address())
+		go func(rend chan struct{}) {
+			err := rsrv.Serve()
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				a.log.Printf("remote listener stopped serving: %v", err)
+				a.setStatus(func(s *Status) { s.State = Failed; s.LastError = "remote listener: " + err.Error() })
+				ended() // the instance is not what it was configured to be: Ended reports it, Stop releases the rest
+			}
+			close(rend)
+		}(a.remoteEnd)
+	}
 	return nil
 }
 
@@ -366,6 +411,19 @@ func (a *App) stop(ctx context.Context) error {
 		return nil
 	}
 	a.setStatus(func(s *Status) { s.State = Stopping })
+
+	// The remote listener first: it serves through the game service's handler.
+	if a.remote != nil {
+		if err := a.remote.Shutdown(ctx); err != nil {
+			err = fmt.Errorf("remote requests still in progress; database left open: %w", err)
+			a.log.Printf("stop: %v", err)
+			a.setStatus(func(s *Status) { s.LastError = err.Error() })
+			return err
+		}
+		<-a.remoteEnd
+		a.remote, a.remoteEnd = nil, nil
+		a.setStatus(func(s *Status) { s.remote = nil; s.Remote.Address = "" })
+	}
 
 	if a.srv != nil {
 		if err := a.srv.Shutdown(ctx); err != nil {
@@ -416,6 +474,13 @@ func (a *App) Close(ctx context.Context) error {
 	err := a.stop(ctx)
 	if a.srv != nil {
 		return err // requests still in progress
+	}
+	if ids, uerr := a.RemoteUnsaved(); uerr != nil {
+		if serr := a.SaveRemote(); serr != nil {
+			a.log.Printf("warning: remote: the revocation of %s is not saved in the credentials list (%v). See "+
+				"docs/REMOTE.md, \"Changes that could not be saved\", before remote connections are used again",
+				strings.Join(ids, ", "), serr)
+		}
 	}
 	readErr := a.exclusive(true, func() error {
 		a.readClosed = true

@@ -12,10 +12,10 @@ import (
 func TestCabinetIdentitiesAreBounded(t *testing.T) {
 	tr := newCabinetTracker()
 	long := strings.Repeat("A", 1<<20)
-	tr.RequestHandled(models.ModelString("C39:J:A:A:2004000000"), "0140010203040506070B", "services.get", true)
-	tr.RequestHandled(models.ModelString("C39:J:A:A:"+long), long, "services.get", true)
-	tr.RequestHandled(models.ModelString("C39:J:A:A"), "TAROYAMADA-86420", "services.get", true)
-	tr.RequestHandled(models.ModelString(long+":J:A:A"), "0140010203040506070b", "services.get", false)
+	tr.RequestHandled(models.ModelString("C39:J:A:A:2004000000"), "0140010203040506070B", "", "services.get", true)
+	tr.RequestHandled(models.ModelString("C39:J:A:A:"+long), long, "", "services.get", true)
+	tr.RequestHandled(models.ModelString("C39:J:A:A"), "TAROYAMADA-86420", "", "services.get", true)
+	tr.RequestHandled(models.ModelString(long+":J:A:A"), "0140010203040506070b", "", "services.get", false)
 
 	got := map[string]Cabinet{}
 	for _, c := range tr.snapshot() {
@@ -36,7 +36,7 @@ func TestCabinetIdentitiesAreBounded(t *testing.T) {
 	}
 
 	for i := 0; i < 3*maxCabinets; i++ {
-		tr.RequestHandled(models.ModelString("C39:J:A:A"), "0140"+strings.Repeat("0", 12)+strings.ToUpper(hex4(i)), "x", true)
+		tr.RequestHandled(models.ModelString("C39:J:A:A"), "0140"+strings.Repeat("0", 12)+strings.ToUpper(hex4(i)), "", "x", true)
 	}
 	if n := len(tr.snapshot()); n != maxCabinets {
 		t.Errorf("%d cabinets kept", n)

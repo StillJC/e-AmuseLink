@@ -180,9 +180,12 @@ type recordingObserver struct {
 	calls []string
 }
 
-func (r *recordingObserver) RequestHandled(model models.ModelString, srcid, call string, ok bool) {
+func (r *recordingObserver) RequestHandled(model models.ModelString, srcid, client, call string, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if client != "" {
+		srcid += " via " + client
+	}
 	r.calls = append(r.calls, fmt.Sprintf("%s %s %s %v", model.Model(), srcid, call, ok))
 }
 

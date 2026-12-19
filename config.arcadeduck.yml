@@ -22,3 +22,6 @@ eemall_shopserver:
 
 static:
   expose_folders: false
+
+# Remote connections (off unless a remote section is added) let client programs on other computers use this server
+# over TLS with a credential it issued. ArcadeDuck uses the local connection above. See docs/REMOTE.md.

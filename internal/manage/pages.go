@@ -23,6 +23,7 @@ import (
 	"github.com/StillJC/e-AmuseLink/internal/app"
 	"github.com/StillJC/e-AmuseLink/internal/config"
 	"github.com/StillJC/e-AmuseLink/internal/gameplay"
+	"github.com/StillJC/e-AmuseLink/internal/remote"
 )
 
 //go:embed web
@@ -36,7 +37,7 @@ const (
 )
 
 var pageNames = []string{"login", "overview", "config", "database", "restore", "cabinets", "logs", "about", "text",
-	"shutdown", "stopped", "games", "players", "player", "rankings", "stats", "unavailable"}
+	"shutdown", "stopped", "games", "players", "player", "rankings", "stats", "unavailable", "remote"}
 
 var templateFuncs = template.FuncMap{
 	"clock":    func(t time.Time) string { return t.Format("2006-01-02 15:04:05") },
@@ -112,11 +113,18 @@ type view struct {
 	CSRF    string
 	Flash   []flash
 	Version string
+	// Credentials whose revocation holds but is not saved: shown on every signed-in page until saved.
+	Unsaved []string
 	Data    any
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, v view) {
 	v.Version = s.app.Status().Version
+	if v.Signed {
+		if ids, err := s.app.RemoteUnsaved(); err != nil {
+			v.Unsaved = ids
+		}
+	}
 	var b bytes.Buffer
 	if err := s.pages[name].Execute(&b, v); err != nil {
 		s.log.Printf("management page %s: %v", name, err)
@@ -810,6 +818,7 @@ func maskSourceID(id string) string {
 }
 
 type cabinetView struct {
+	Client                         string
 	Game, Model, Cabinet, LastCall string
 	FirstSeen, LastSeen            time.Time
 	Ago                            string
@@ -820,11 +829,111 @@ func (s *Server) cabinetsPage(w http.ResponseWriter, r *http.Request, req reques
 	var rows []cabinetView
 	now := s.now()
 	for _, c := range s.app.Status().Cabinets {
-		rows = append(rows, cabinetView{Game: gameName(c.Model), Model: c.Model, Cabinet: maskSourceID(c.SourceID),
+		rows = append(rows, cabinetView{Client: c.Client, Game: gameName(c.Model), Model: c.Model, Cabinet: maskSourceID(c.SourceID),
 			LastCall: c.LastCall, FirstSeen: c.FirstSeen, LastSeen: c.LastSeen, Ago: duration(now.Sub(c.LastSeen)),
 			Requests: c.Requests, Failures: c.Failures})
 	}
 	s.render(w, http.StatusOK, "cabinets", s.signed(req, "Cabinets", "cabinets", rows))
+}
+
+// Remote clients.
+
+type remoteData struct {
+	Status      app.RemoteStatus
+	Configured  bool
+	Authority   string
+	Fingerprint string
+	Clients     []app.RemoteClient
+	Problem     string
+	Unsaved     string // why the credentials list could not be saved, while a revocation is not saved
+}
+
+func (s *Server) remotePage(w http.ResponseWriter, r *http.Request, req request) {
+	st := s.app.Status()
+	d := remoteData{Status: st.Remote}
+	if cfg, err := s.app.Config(); err == nil {
+		d.Configured = cfg.Remote
+	}
+	d.Authority, d.Fingerprint, _ = s.app.RemoteAuthority()
+	clients, err := s.app.RemoteClients()
+	if err != nil {
+		d.Problem = "The client credentials list cannot be read: " + err.Error()
+	}
+	d.Clients = clients
+	if _, err := s.app.RemoteUnsaved(); err != nil {
+		d.Unsaved = err.Error()
+	}
+	s.render(w, http.StatusOK, "remote", s.signed(req, "Remote clients", "remote", d))
+}
+
+func (s *Server) authorizeRemote(w http.ResponseWriter, r *http.Request, req request) string {
+	name := strings.TrimSpace(r.PostForm.Get("name"))
+	days, err := strconv.Atoi(r.PostForm.Get("days"))
+	if err != nil {
+		s.auth.addFlash(req.session, flash{"error", "No credential was issued: the number of days is not a number."})
+		return "/remote"
+	}
+	c, cred, err := s.app.AuthorizeRemote(name, days)
+	if err != nil {
+		s.auth.addFlash(req.session, flash{"error", "No credential was issued: " + err.Error()})
+		return "/remote"
+	}
+	s.log.Printf("management page: remote client credential %s issued", c.ID)
+	// The one copy of the client's key goes to the browser as a download and is not kept.
+	h := w.Header()
+	h.Set("Content-Type", "application/x-pem-file")
+	h.Set("Content-Disposition", `attachment; filename="`+app.CredentialFileName(c)+`"`)
+	h.Set("Content-Length", strconv.Itoa(len(cred)))
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, err = w.Write(cred)
+	if err == nil {
+		err = http.NewResponseController(w).Flush()
+	}
+	if err != nil {
+		// The browser did not take the file, so its key exists nowhere: revoke the credential rather than leave
+		// it authorized. A file that was sent but not saved by the browser cannot be detected here.
+		_, rerr := s.app.RevokeRemote(c.ID)
+		s.log.Printf("management page: credential %s revoked: its download did not complete (revoking: %v)", c.ID, rerr)
+		s.auth.addFlash(req.session, flash{"error", "Credential " + c.ID + " was revoked: its download did not " +
+			"complete. Issue a new one."})
+		return ""
+	}
+	s.auth.addFlash(req.session, flash{"ok", "Credential " + c.ID + " issued, valid until " +
+		c.Expires.Local().Format(time.DateOnly) + ", and downloaded as " + app.CredentialFileName(c) +
+		". Give the file to the client's operator privately, then delete your copy. If your browser did not save " +
+		"the file, revoke this credential and issue a new one."})
+	return ""
+}
+
+func (s *Server) saveRemote(w http.ResponseWriter, r *http.Request, req request) string {
+	if err := s.app.SaveRemote(); err != nil {
+		s.auth.addFlash(req.session, flash{"error", "Still not saved: " + err.Error()})
+		return "/remote"
+	}
+	s.log.Printf("management page: remote credentials list saved")
+	s.auth.addFlash(req.session, flash{"ok", "The credentials list is saved: every revocation is permanent."})
+	return "/remote"
+}
+
+func (s *Server) revokeRemote(w http.ResponseWriter, r *http.Request, req request) string {
+	if r.PostForm.Get("confirm") != "revoke" {
+		s.auth.addFlash(req.session, flash{"error", "Nothing was revoked: tick confirm first."})
+		return "/remote"
+	}
+	c, err := s.app.RevokeRemote(r.PostForm.Get("id"))
+	if errors.Is(err, remote.ErrNotSaved) {
+		s.log.Printf("management page: remote client credential %s revoked, not saved", c.ID)
+		s.auth.addFlash(req.session, flash{"error", "Revoked, but NOT SAVED: " + err.Error()})
+		return "/remote"
+	}
+	if err != nil {
+		s.auth.addFlash(req.session, flash{"error", "Nothing was revoked: " + err.Error()})
+		return "/remote"
+	}
+	s.log.Printf("management page: remote client credential %s revoked", c.ID)
+	s.auth.addFlash(req.session, flash{"ok", "Credential " + c.ID + " (" + c.Name + ") is revoked."})
+	return "/remote"
 }
 
 // Logs.

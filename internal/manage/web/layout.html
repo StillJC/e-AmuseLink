@@ -22,6 +22,7 @@
     <a href="/config" {{if eq .Nav "config"}}aria-current="page"{{end}}>Configuration</a>
     <a href="/database" {{if eq .Nav "database"}}aria-current="page"{{end}}>Database</a>
     <a href="/cabinets" {{if eq .Nav "cabinets"}}aria-current="page"{{end}}>Cabinets</a>
+    <a href="/remote" {{if eq .Nav "remote"}}aria-current="page"{{end}}>Remote</a>
     <a href="/logs" {{if eq .Nav "logs"}}aria-current="page"{{end}}>Logs</a>
     <a href="/about" {{if eq .Nav "about"}}aria-current="page"{{end}}>About</a>
   </nav>
@@ -33,6 +34,7 @@
 </header>
 <main>
   <h1>{{.Title}}</h1>
+  {{if .Unsaved}}<p class="flash error" role="alert">Security change not saved: the revocation of credential {{range $i, $id := .Unsaved}}{{if $i}}, {{end}}<code>{{$id}}</code>{{end}} is in effect only while e-AmuseLink runs, unless it is saved. <a href="/remote">Remote clients</a>: fix the problem and save again.</p>{{end}}
   {{range .Flash}}<p class="flash {{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{.Text}}</p>{{end}}
   {{template "content" .}}
 </main>

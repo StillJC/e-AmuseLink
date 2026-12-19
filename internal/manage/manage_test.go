@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1357,5 +1358,125 @@ func TestLinkedRevision(t *testing.T) {
 		if got := linkedRevision(c.revision, c.modified); got != c.want {
 			t.Errorf("%q %v: %q, want %q", c.revision, c.modified, got, c.want)
 		}
+	}
+}
+
+func TestRemotePage(t *testing.T) {
+	e := newEnv(t, false)
+	if resp, _ := e.do("GET", "/remote", nil, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("remote page without signing in: %d", resp.StatusCode)
+	}
+	if resp, _ := e.do("POST", "/remote/authorize", url.Values{"name": {"x"}, "days": {"30"}}, nil); resp.StatusCode == http.StatusOK {
+		t.Fatal("a credential was issued without signing in")
+	}
+	c := e.signIn()
+	_, page := c.get("/remote")
+	if !strings.Contains(page, "off (config.yml has no enabled remote section)") || !strings.Contains(page, "No credential") {
+		t.Fatalf("remote page:\n%s", page)
+	}
+	if resp, _ := c.post("/remote/authorize", url.Values{"name": {"x"}, "days": {"30"}, "csrf": {"wrong"}}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("authorize without the CSRF token: %d", resp.StatusCode)
+	}
+
+	resp, cred := c.post("/remote/authorize", url.Values{"name": {"living room"}, "days": {"30"}})
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" ||
+		!strings.HasPrefix(resp.Header.Get("Content-Disposition"), `attachment; filename="living-room-`) ||
+		!strings.Contains(cred, "PRIVATE KEY") {
+		t.Fatalf("authorize answered %d %q", resp.StatusCode, resp.Header.Get("Content-Disposition"))
+	}
+	id := regexp.MustCompile(`Credential: ([0-9a-f]{16})`).FindStringSubmatch(cred)
+	if id == nil {
+		t.Fatal("no credential ID in the file")
+	}
+	// The key is nowhere on the server: not in the data folder, not on the page, not in the log.
+	err := filepath.WalkDir(e.dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "BEGIN PRIVATE KEY") && !strings.HasSuffix(p, ".key") {
+				t.Errorf("a private key is in %s", p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, page = c.get("/remote")
+	if !strings.Contains(page, id[1]) || !strings.Contains(page, "living room") || strings.Contains(page, "BEGIN") ||
+		!strings.Contains(page, "downloaded as living-room-"+id[1]+".pem") {
+		t.Fatalf("remote page after authorizing:\n%s", page)
+	}
+	for _, l := range e.a.RecentLogs() {
+		if strings.Contains(l, "BEGIN") || strings.Contains(l, "living room") {
+			t.Fatalf("log line %q", l)
+		}
+	}
+
+	if page := c.postAndFollow("/remote/revoke", url.Values{"id": {id[1]}}); !strings.Contains(page, "tick confirm first") {
+		t.Fatal("revoked without confirmation")
+	}
+	if page := c.postAndFollow("/remote/revoke", url.Values{"id": {id[1]}, "confirm": {"revoke"}}); !strings.Contains(page, "is revoked") {
+		t.Fatalf("revoke:\n%s", page)
+	}
+	clients, err := e.a.RemoteClients()
+	if err != nil || len(clients) != 1 || clients[0].State != "revoked" {
+		t.Fatalf("after revoking: %+v %v", clients, err)
+	}
+}
+
+// A revocation that cannot be saved is reported on every page until it is saved, and Save again saves it.
+func TestRemoteUnsavedRevocationIsShown(t *testing.T) {
+	e := newEnv(t, false)
+	c := e.signIn()
+	_, cred := c.post("/remote/authorize", url.Values{"name": {"den"}, "days": {"30"}})
+	id := regexp.MustCompile(`Credential: ([0-9a-f]{16})`).FindStringSubmatch(cred)
+	if id == nil {
+		t.Fatal("no credential issued")
+	}
+	block := filepath.Join(e.dir, "remote", "clients.json.new")
+	if err := os.MkdirAll(filepath.Join(block, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	page := c.postAndFollow("/remote/revoke", url.Values{"id": {id[1]}, "confirm": {"revoke"}})
+	if !strings.Contains(page, "Revoked, but NOT SAVED") || !strings.Contains(page, "(not saved)") ||
+		!strings.Contains(page, "Save again") {
+		t.Fatalf("remote page after an unsaved revocation:\n%s", page)
+	}
+	if _, home := c.get("/"); !strings.Contains(home, "Security change not saved") || !strings.Contains(home, id[1]) {
+		t.Fatalf("status page does not show the unsaved revocation:\n%s", home)
+	}
+	if page := c.postAndFollow("/remote/save", nil); !strings.Contains(page, "Still not saved") {
+		t.Fatalf("save while blocked:\n%s", page)
+	}
+	if err := os.RemoveAll(block); err != nil {
+		t.Fatal(err)
+	}
+	page = c.postAndFollow("/remote/save", nil)
+	if !strings.Contains(page, "every revocation is permanent") || strings.Contains(page, "Security change not saved") {
+		t.Fatalf("save after the cause is gone:\n%s", page)
+	}
+	if resp, _ := c.post("/remote/save", url.Values{"csrf": {"wrong"}}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("save without the CSRF token: %d", resp.StatusCode)
+	}
+}
+
+// failingWriter is a browser that went away before the credential file reached it.
+type failingWriter struct{ h http.Header }
+
+func (w *failingWriter) Header() http.Header       { return w.h }
+func (w *failingWriter) Write([]byte) (int, error) { return 0, errors.New("connection reset") }
+func (w *failingWriter) WriteHeader(int)           {}
+func (w *failingWriter) Flush()                    {}
+func (w *failingWriter) FlushError() error         { return errors.New("connection reset") }
+
+// A credential whose download visibly fails is revoked, since its key exists nowhere else.
+func TestRemoteFailedDownloadRevokesTheCredential(t *testing.T) {
+	e := newEnv(t, false)
+	r := httptest.NewRequest("POST", "/remote/authorize", nil)
+	r.PostForm = url.Values{"name": {"lost"}, "days": {"30"}}
+	id, _ := e.s.auth.redeem(e.s.auth.newCode())
+	e.s.authorizeRemote(&failingWriter{h: http.Header{}}, r, request{session: id})
+	clients, err := e.a.RemoteClients()
+	if err != nil || len(clients) != 1 || clients[0].State != "revoked" {
+		t.Fatalf("after a failed download: %+v %v", clients, err)
 	}
 }

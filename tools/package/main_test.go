@@ -102,12 +102,14 @@ func TestRefusedNames(t *testing.T) {
 	for _, n := range []string{"data/server.db", "server.db", "config.yml", "data/config.yml", "logs/e-amuselink.log",
 		"backups/x.db", "x.db-journal", "x.db-wal", "x.sqlite", "x.sqlite3", "key.pem", "tls/server.key", ".env", ".env.local",
 		"id_ed25519", ".git-credentials", "magcards/player1.bin", "magcards/player1.info", "card.bin", "gf11.chd", "track.wav",
-		"bgm.ogg", "DATA.STR", "roms.zip", "game.iso", "save.mcd", "x.nvram"} {
+		"remote/clients.json", "clients.json.new", "clients.json.revoke-0123456789abcdef", "alex-1234.pem",
+		"remote/authority.key", "bgm.ogg", "DATA.STR", "roms.zip", "game.iso", "save.mcd", "x.nvram"} {
 		if refused(n, nil, true) == "" {
 			t.Errorf("%s not refused", n)
 		}
 	}
-	for _, n := range []string{"README.md", "LICENSE", "docs/CATALOG.md", "docs/config.arcadeduck.yml", "config.arcadeduck.yml",
+	for _, n := range []string{"README.md", "LICENSE", "docs/CATALOG.md", "docs/REMOTE.md", "docs/config.arcadeduck.yml", "config.arcadeduck.yml",
+		"internal/remote/authority.go", "internal/manage/web/remote.html",
 		"LICENSES/third-party/go/LICENSE", "e-AmuseLink.exe", "e-amuselink", "SOURCE.txt", "go.sum", "rsrc_windows_amd64.syso",
 		"internal/catalog/catalog.json", "internal/database/history/e-amuselink-v3.sql", "internal/datadir/datadir.go",
 		"tools/catalog/provenance.tsv", "e-AmuseLink_logo.png", "keypad.go", "environment.go"} {

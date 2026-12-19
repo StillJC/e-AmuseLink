@@ -246,3 +246,57 @@ func TestEditRefusesWhatItCannotEditInPlace(t *testing.T) {
 		}
 	}
 }
+
+const remoteSection = `
+remote:
+  enabled: true
+  host: "0.0.0.0"
+  port: 8443
+  names: ["server.example.lan", "192.168.1.20"]
+`
+
+func TestRemoteSection(t *testing.T) {
+	// Off without the section, and with the default file's commented example.
+	c, err := load(t, Default)
+	if err != nil || c.Remote.Enabled {
+		t.Fatalf("default: %v, enabled %v", err, c.Remote.Enabled)
+	}
+	c, err = load(t, Default+remoteSection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Validate(); err != nil {
+		t.Fatalf("valid remote section refused: %v", err)
+	}
+	for _, edit := range [][2]string{
+		{`host: "0.0.0.0"`, `host: "server.example.lan"`},
+		{`host: "0.0.0.0"`, `host: ""`},
+		{`host: "0.0.0.0"`, `host: "fe80::1%eth0"`},
+		{"port: 8443", "port: 8080"},
+		{"port: 8443", "port: 8081"},
+		{"port: 8443", "port: 0"},
+		{`names: ["server.example.lan", "192.168.1.20"]`, `names: []`},
+		{`names: ["server.example.lan", "192.168.1.20"]`, `names: ["bad_name.lan"]`},
+		{`names: ["server.example.lan", "192.168.1.20"]`, `names: ["-x.lan"]`},
+		{`names: ["server.example.lan", "192.168.1.20"]`, `names: ["a.lan", "A.lan"]`},
+		{`names: ["server.example.lan", "192.168.1.20"]`, `names: ["http://a.lan"]`},
+		{`names: ["server.example.lan", "192.168.1.20"]`, `names: ["*.lan"]`},
+	} {
+		text := Default + strings.Replace(remoteSection, edit[0], edit[1], 1)
+		c, err := load(t, text)
+		if err != nil {
+			t.Fatalf("%v: %v", edit, err)
+		}
+		if _, err := c.Validate(); err == nil || !strings.Contains(err.Error(), "remote.") {
+			t.Errorf("%v accepted: %v", edit, err)
+		}
+	}
+	// Disabled, the section is not checked: an incomplete one can wait in the file.
+	c, err = load(t, Default+"\nremote:\n  enabled: false\n  port: 8080\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Validate(); err != nil {
+		t.Fatalf("disabled section checked: %v", err)
+	}
+}

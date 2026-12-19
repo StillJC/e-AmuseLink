@@ -1,6 +1,7 @@
 package services_manager
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -69,9 +70,24 @@ type servicesManager struct {
 }
 
 // RequestObserver learns of every request that reached the services: one with a valid model and source ID, which the
-// cabinet reports about itself and nothing authenticates. ok is false when a call in it failed.
+// cabinet reports about itself and nothing authenticates. client is the remote client credential the request came
+// with, "" for one from this computer. ok is false when a call in it failed.
 type RequestObserver interface {
-	RequestHandled(model models.ModelString, srcid string, call string, ok bool)
+	RequestHandled(model models.ModelString, srcid string, client string, call string, ok bool)
+}
+
+type clientKey struct{}
+
+// WithClient marks a request's context as received from the remote client with credential id. Only the remote
+// listener sets it, from the TLS connection.
+func WithClient(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, clientKey{}, id)
+}
+
+// Client returns the remote client credential a request came with, or "" for a request from this computer.
+func Client(ctx context.Context) string {
+	id, _ := ctx.Value(clientKey{}).(string)
+	return id
 }
 
 func (m *servicesManager) ResolveModule(serviceName string, moduleName string) Module {
@@ -305,7 +321,8 @@ func (m *servicesManager) Handler(c echo.Context) error {
 	firstCall := ""
 	ok := false
 	if m.observer != nil {
-		defer func() { m.observer.RequestHandled(modelmodels, srcid, firstCall, ok) }()
+		client := Client(req.Context())
+		defer func() { m.observer.RequestHandled(modelmodels, srcid, client, firstCall, ok) }()
 	}
 
 	responses := []any{}

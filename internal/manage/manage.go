@@ -25,7 +25,8 @@
 // only keeps two e-AmuseLink instances from overwriting each other's cookie; neither it, SameSite nor the Host
 // check changes which servers receive it. Signing out when done limits the exposure. HTTPS alone would not close
 // this gap, since cookies are not kept apart by port: a Secure cookie still reaches an HTTPS server on another port
-// of the same host. Keeping the credential out of cookies is left for milestone S5, with remote access.
+// of the same host. S5 keeps the management page on this computer, so this is unchanged; keeping the
+// credential out of cookies is recorded for S6.
 package manage
 
 import (
@@ -371,6 +372,7 @@ func (s *Server) routes() http.Handler {
 	handle("GET /database", s.page(s.databasePage))
 	handle("GET /database/restore", s.page(s.restorePage))
 	handle("GET /cabinets", s.page(s.cabinetsPage))
+	handle("GET /remote", s.page(s.remotePage))
 	handle("GET /logs", s.page(s.logsPage))
 	handle("GET /about", s.page(s.aboutPage))
 	handle("GET /about/notices", s.page(s.textPage(func() string { return s.assets.Notices })))
@@ -395,6 +397,9 @@ func (s *Server) routes() http.Handler {
 	handle("POST /database/check", s.action(s.check))
 	handle("POST /database/restore", s.action(s.restore))
 	handle("POST /shutdown", s.action(s.shutdownApp))
+	handle("POST /remote/authorize", s.action(s.authorizeRemote))
+	handle("POST /remote/revoke", s.action(s.revokeRemote))
+	handle("POST /remote/save", s.action(s.saveRemote))
 	return s.guard(mux)
 }
 

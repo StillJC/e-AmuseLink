@@ -59,6 +59,9 @@ wrote. Nor does e-AmuseLink carry a profile from one generation into another: ea
   `127.0.0.1:8080`. The host may be any IPv4 loopback address, 127.0.0.1 to 127.255.255.254 (Windows and Linux
   answer on all of them); any other address is refused, because the original protocol is not safe on a network.
 - **Management page:** `management.port` (default 8081), always on 127.0.0.1. Each port must be free.
+- **Remote connections (optional, off by default):** the `remote` section, for client programs on other computers
+  holding a credential this server issued, over TLS. See `docs/REMOTE.md`; client implementers see
+  `docs/REMOTE_CLIENT.md`.
 
 ## The management page
 
@@ -77,6 +80,10 @@ e-AmuseLink [--data FOLDER] [--create-database] [--no-browser | --headless]   ru
 e-AmuseLink backup  [--data FOLDER]             write a verified backup into FOLDER/backups
 e-AmuseLink check   [--data FOLDER]             full integrity check and schema identification
 e-AmuseLink restore [--data FOLDER] BACKUP.db   replace the database with a backup
+e-AmuseLink remote list [--data FOLDER]         list remote client credentials
+e-AmuseLink remote authorize [--data FOLDER] [--days N] --out FILE NAME
+                                                issue a remote client credential into FILE
+e-AmuseLink remote revoke [--data FOLDER] ID    revoke a remote client credential
 e-AmuseLink version                             the source revision this program was built from
 ```
 
@@ -107,7 +114,8 @@ e-AmuseLink refuses to start and says why.
   program. What was recorded since that backup is not in it; the database it replaces is kept in
   `backups/replaced-<time>/`, and the newer program can use it again. The older program refuses to open or restore a
   database from the newer one, and leaves it unchanged. Database schema versions so far: 1 and 2 (earlier test
-  builds), 3 (song catalog), 4 (GF11/DM10 card registration; this build).
+  builds), 3 (song catalog), 4 (GF11/DM10 card registration; this build). Older programs also refuse a `config.yml`
+  with a `remote` section: remove the section (or comment it out) before going back.
 
 Do not open the database with other programs while e-AmuseLink runs or during a restore.
 
@@ -119,8 +127,10 @@ does not know is shown alone. No game media or download is needed. See `docs/CAT
 
 ## Known limitations
 
-- Local use only: the game service and the management page accept connections from this computer only. Remote access,
-  public hosting and user accounts are not part of this build.
+- By default, local use only. Remote connections, when enabled, are for client programs holding a credential (not for
+  original cabinets) and have been tested on loopback only with synthetic clients; ArcadeDuck has no remote mode yet.
+  The management page is never remote. Public hosting, user accounts, moderation and score validation are not part of
+  this build.
 - GF10/DM9 song numbers 159 to 176 mean different songs on cabinets with different ee'mall updates, so they are not
   named, and a ranking for one of them may mix different songs.
 - Some GF10–GF11 titles are known only shortened (shown with "…"); GF11/DM10 ee'mall songs have no titles; artists and
@@ -131,7 +141,9 @@ does not know is shown alone. No game media or download is needed. See `docs/CAT
 
 The data folder holds card numbers, PINs and player names. On Windows, a data folder e-AmuseLink makes is readable
 only by you, SYSTEM and administrators; on Linux, by you only. Request contents are never logged. Do not share the
-data folder, logs or backups.
+data folder, logs or backups. With remote connections enabled, `data/remote` holds the server's private keys: back it
+up separately and privately (database backups do not include it). A client credential file holds that client's key:
+deliver it privately and do not keep copies.
 
 ## License, source and credits
 

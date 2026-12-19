@@ -38,6 +38,7 @@ type ConfigFile struct {
 	Host         string // server.host
 	Management   string // management host:port
 	DatabaseFile string // database.datasource, inside the data folder
+	Remote       bool   // remote.enabled
 }
 
 // Config reads the configuration file.
@@ -52,6 +53,7 @@ func (a *App) Config() (ConfigFile, error) {
 		Host:         cfg.Server.Host,
 		Management:   net.JoinHostPort(cfg.Management.Host, strconv.Itoa(cfg.Management.Port)),
 		DatabaseFile: cfg.Database.DataSource,
+		Remote:       cfg.Remote.Enabled,
 	}, nil
 }
 

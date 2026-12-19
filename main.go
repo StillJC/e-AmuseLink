@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -22,6 +23,7 @@ import (
 	"github.com/StillJC/e-AmuseLink/internal/database"
 	"github.com/StillJC/e-AmuseLink/internal/datadir"
 	"github.com/StillJC/e-AmuseLink/internal/manage"
+	"github.com/StillJC/e-AmuseLink/internal/remote"
 )
 
 // The schema of every service, applied in name order (core first) to a new database.
@@ -50,6 +52,11 @@ Usage:
   e-AmuseLink backup  [--data FOLDER]               write a verified backup into FOLDER/backups
   e-AmuseLink check   [--data FOLDER]               full integrity check and schema identification
   e-AmuseLink restore [--data FOLDER] BACKUP.db     replace the database with a backup
+  e-AmuseLink remote list [--data FOLDER]           list remote client credentials
+  e-AmuseLink remote authorize [--data FOLDER] [--days N] --out FILE NAME
+                                                    issue a credential for a remote client and write its
+                                                    credential file to FILE, which must not exist
+  e-AmuseLink remote revoke [--data FOLDER] ID      revoke a remote client credential
   e-AmuseLink version
 
 The management page is a browser page on this computer (http://127.0.0.1:8081 unless config.yml says
@@ -59,7 +66,8 @@ page, and exits if the game service fails, for running under a service manager o
 
 The data folder defaults to "data" beside the executable. It holds config.yml, server.db, backups and logs.
 An eamold folder (config.yml and server.db) can be used directly with --data; its database is backed up
-before e-AmuseLink records a schema version in it. backup, check and restore need the server stopped.
+before e-AmuseLink records a schema version in it. backup, check, restore and remote need the server stopped;
+while it runs, remote clients are managed from the management page. See docs/REMOTE.md.
 `
 
 func main() {
@@ -71,6 +79,10 @@ func run(args []string) int {
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		command, args = args[0], args[1:]
 	}
+	remoteCommand := ""
+	if command == "remote" && len(args) > 0 {
+		remoteCommand, args = args[0], args[1:]
+	}
 
 	fs := flag.NewFlagSet("e-AmuseLink", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, app.BuildVersion()) }
@@ -78,12 +90,23 @@ func run(args []string) int {
 	createFlag := fs.Bool("create-database", false, "create server.db if it is missing")
 	noBrowserFlag := fs.Bool("no-browser", false, "do not open the management page in a browser")
 	headlessFlag := fs.Bool("headless", false, "run the game service without the management page")
+	daysFlag := fs.Int("days", remote.DefaultClientDays, "days a remote client credential lasts")
+	outFlag := fs.String("out", "", "where to write the remote client credential file")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	var setFlags []string
+	fs.Visit(func(f *flag.Flag) { setFlags = append(setFlags, f.Name) })
 
 	switch command {
 	case "", "backup", "check", "restore":
+	case "remote":
+		switch remoteCommand {
+		case "list", "authorize", "revoke":
+		default:
+			fs.Usage()
+			return 2
+		}
 	case "version":
 		fmt.Println("e-AmuseLink", app.BuildVersion())
 		if revision, modified := app.Source(); revision != "" {
@@ -99,8 +122,14 @@ func run(args []string) int {
 		return 2
 	}
 	wantArgs := 0
-	if command == "restore" {
+	if command == "restore" || remoteCommand == "authorize" || remoteCommand == "revoke" {
 		wantArgs = 1
+	}
+	for _, f := range setFlags {
+		if (f == "days" || f == "out") && remoteCommand != "authorize" {
+			fmt.Fprintln(os.Stderr, "--days and --out apply only to remote authorize")
+			return 2
+		}
 	}
 	if fs.NArg() != wantArgs {
 		fs.Usage()
@@ -160,6 +189,8 @@ func run(args []string) int {
 			done += "; the replaced database is in " + kept
 		}
 		code = report(err, done)
+	case "remote":
+		code = remoteCommandRun(a, remoteCommand, fs.Arg(0), *daysFlag, *outFlag)
 	}
 
 	closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -169,6 +200,89 @@ func run(args []string) int {
 		return 1
 	}
 	return code
+}
+
+// remoteCommandRun runs a remote subcommand. Output names credentials by ID and files by path; it never holds a key.
+func remoteCommandRun(a *app.App, command, arg string, days int, out string) int {
+	switch command {
+	case "list":
+		clients, err := a.RemoteClients()
+		if err != nil {
+			return report(err, "")
+		}
+		if name, fingerprint, err := a.RemoteAuthority(); err == nil {
+			fmt.Printf("authority: %s, SHA-256 %s\n", name, fingerprint)
+		}
+		if len(clients) == 0 {
+			fmt.Println("no remote client credentials")
+		}
+		for _, c := range clients {
+			revoked := ""
+			if c.Revoked != nil {
+				revoked = ", revoked " + c.Revoked.Local().Format(time.DateTime)
+			}
+			if c.Unsaved {
+				revoked += " (NOT SAVED: run remote revoke " + c.ID + " again)"
+			}
+			fmt.Printf("%s  %-10s  %s  issued %s, expires %s%s\n", c.ID, c.State, c.Name,
+				c.Issued.Local().Format(time.DateOnly), c.Expires.Local().Format(time.DateOnly), revoked)
+		}
+		return 0
+	case "authorize":
+		if out == "" {
+			fmt.Fprintln(os.Stderr, "remote authorize needs --out FILE: where to write the client's credential file")
+			return 2
+		}
+		path, err := filepath.Abs(out)
+		if err != nil {
+			return report(err, "")
+		}
+		if _, err := os.Lstat(path); err == nil {
+			return report(fmt.Errorf("%s exists; choose a new file", path), "")
+		}
+		c, cred, err := a.AuthorizeRemote(arg, days)
+		if err != nil {
+			return report(err, "")
+		}
+		if err := remote.WriteCredential(path, cred); err != nil {
+			// The key exists nowhere else, so the credential can never be used: revoke it rather than leave it listed
+			// as authorized.
+			if _, rerr := a.RevokeRemote(c.ID); rerr != nil {
+				err = fmt.Errorf("%w; revoking the unused credential %s also failed: %v", err, c.ID, rerr)
+			}
+			return report(fmt.Errorf("the credential file was not written, so credential %s is revoked: %w", c.ID, err), "")
+		}
+		fmt.Printf("credential %s for %q, valid until %s\n", c.ID, c.Name, c.Expires.Local().Format(time.DateOnly))
+		fmt.Printf("credential file: %s\n", path)
+		fmt.Println("Give the file to the client's operator privately: it holds the client's private key, and " +
+			"anyone who has it can connect as this client until it expires or is revoked. Delete your copy once " +
+			"it is delivered.")
+		for _, w := range datadir.PrivacyWarnings(path) {
+			fmt.Fprintln(os.Stderr, "warning:", w)
+		}
+		return 0
+	case "revoke":
+		revoked, err := a.RevokeRemote(arg)
+		var notSaved *remote.NotSavedError
+		if errors.As(err, &notSaved) {
+			// This process ends now, so a revocation held only in its memory ends with it.
+			if notSaved.Marked {
+				fmt.Fprintf(os.Stderr, "credential %s is revoked, kept so by a marker file, but the credentials list "+
+					"could not be saved: %v\nFix the problem, then run this command again to save it.\n",
+					revoked.ID, notSaved.Err)
+			} else {
+				fmt.Fprintf(os.Stderr, "credential %s is NOT revoked: nothing could be saved (%v)\nFix the problem "+
+					"and run this command again.\n", revoked.ID, notSaved.Err)
+			}
+			return 1
+		}
+		if errors.Is(err, remote.ErrAlreadyRevoked) {
+			fmt.Printf("credential %s (%s) is already revoked, and saved\n", revoked.ID, revoked.Name)
+			return 0
+		}
+		return report(err, fmt.Sprintf("credential %s (%s) revoked", revoked.ID, revoked.Name))
+	}
+	return 2
 }
 
 func report(err error, success string) int {

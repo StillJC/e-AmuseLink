@@ -64,6 +64,8 @@ var packaged = []struct{ from, to string }{
 	{"THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"},
 	{"docs/CATALOG.md", "docs/CATALOG.md"},
 	{"docs/LICENSING.md", "docs/LICENSING.md"},
+	{"docs/REMOTE.md", "docs/REMOTE.md"},
+	{"docs/REMOTE_CLIENT.md", "docs/REMOTE_CLIENT.md"},
 	{"config.arcadeduck.yml", "docs/config.arcadeduck.yml"},
 }
 
@@ -81,6 +83,7 @@ var refusedNames = []struct {
 	{regexp.MustCompile(`(?i)(^|/)config\.yml$`), "an e-AmuseLink configuration"},
 	{regexp.MustCompile(`(?i)\.(pem|key|p12|pfx|jks|keystore|kdbx)$|(^|/)\.env(\.|$)|(^|/)(\.netrc|_netrc|\.git-credentials)$|(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.|$)`),
 		"a key or credentials file"},
+	{regexp.MustCompile(`(?i)(^|/)clients\.json($|\.)`), "a remote clients list"},
 	{regexp.MustCompile(`(?i)(^|/)magcards(/|$)|\.(mcd|mcr|mc|srm|nv|nvram)$`), "a card, memory card or NVRAM file"},
 	{regexp.MustCompile(`(?i)\.(chd|iso|cue|bin|img|ccd|mdf|mds|nrg|wav|mp3|ogg|flac|vag|vab|xa|str|zip|7z|rar)$`),
 		"game media, a disc or card image, or an archive"},

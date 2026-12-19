@@ -1,0 +1,44 @@
+{{define "content"}}{{with .Data}}
+<p class="hint">Other computers can use this server's game service over the remote listener: TLS, open only to clients holding a credential issued here. The management page is never offered there. A credential identifies a client program, not a cabinet or a player, and does not prove that the scores it sends are genuine. See docs/REMOTE.md.</p>
+{{if .Problem}}<p class="flash error">{{.Problem}}</p>{{end}}
+{{if .Unsaved}}<section class="card">
+  <h2>Not saved</h2>
+  <p>A revocation is in effect in this running e-AmuseLink, but the credentials list could not be saved: {{.Unsaved}}</p>
+  <p class="hint">Until it is saved, the revoked credential would be accepted again after e-AmuseLink restarts, unless a marker file was written (the message says). Fix the cause (disk full, file held open by another program, access changed), then save again. If it cannot be fixed, set <code>remote: enabled: false</code> in config.yml before restarting. See docs/REMOTE.md, "Changes that could not be saved".</p>
+  <form method="post" action="/remote/save"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Save again</button></form>
+</section>{{end}}
+<section class="card">
+  <dl class="facts">
+    <dt>Remote listener</dt><dd>{{if .Status.Address}}accepting connections on <code>{{.Status.Address}}</code>{{else if .Configured}}enabled in config.yml; starts with the game service{{else}}off (config.yml has no enabled remote section){{end}}</dd>
+    {{if .Status.Address}}<dt>Server names</dt><dd>{{range $i, $n := .Status.Names}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}</dd>
+    <dt>Server certificate</dt><dd>valid until {{clock .Status.ServerExpires}}; replaced automatically at start before it ends</dd>
+    <dt>Refused since start</dt><dd>{{.Status.HandshakeFailures}} failed TLS handshakes, {{.Status.NotAuthorized}} of them or later requests with a revoked or unrecorded credential</dd>{{end}}
+    {{if .Status.Address}}<dt>Authority ends</dt><dd>{{clock .Status.AuthorityExpires}}, and every credential with it</dd>{{end}}
+    <dt>Authority</dt><dd>{{if .Authority}}{{.Authority}}<br><span class="hint">SHA-256 <code>{{.Fingerprint}}</code>, which every credential file issued here names</span>{{else}}none yet: made when the first credential is issued or the remote listener first starts{{end}}</dd>
+  </dl>
+</section>
+<section class="card">
+  <h2>Authorize a client</h2>
+  <form method="post" action="/remote/authorize" class="inline">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <label>Name <input name="name" required maxlength="40" pattern="[A-Za-z0-9 ._\-]+" placeholder="e.g. living-room-pc"></label>
+    <label>Valid for <input name="days" type="number" min="1" max="3650" value="365" required> days</label>
+    <button type="submit">Issue credential</button>
+  </form>
+  <p class="hint">Your browser downloads the credential file. It holds the client's private key, which e-AmuseLink does not keep: give the file to the client's operator privately, then delete your copy. If the file is lost, revoke the credential and issue a new one.</p>
+</section>
+<section class="card">
+  <h2>Client credentials</h2>
+  {{if .Clients}}
+  <div class="table"><table>
+    <thead><tr><th>Credential</th><th>Name</th><th>State</th><th>Expires</th><th>Last request</th><th>Requests</th><th>Over limits</th><th></th></tr></thead>
+    <tbody>{{range .Clients}}
+      <tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td><td>{{.State}}{{if .Unsaved}} <strong>(not saved)</strong>{{end}}{{with .Revoked}} <span class="hint">{{clock .}}</span>{{end}}</td><td>{{clock .Expires}}</td>
+      <td>{{if .LastSeen.IsZero}}<span class="hint">none since start</span>{{else}}{{clock .LastSeen}}{{end}}</td><td>{{.Requests}}</td><td>{{.Refused}}</td>
+      <td>{{if not .Revoked}}<form method="post" action="/remote/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+        <label class="check"><input type="checkbox" name="confirm" value="revoke" required> confirm</label> <button type="submit" class="quiet">Revoke</button></form>{{end}}</td></tr>{{end}}
+    </tbody></table></div>
+  <p class="hint">Revoking takes effect at once, for connections already open too (a request already being served completes), and cannot be undone: issue a new credential instead. Activity is counted since the game service started and is not saved; a credential with no requests may never have reached its client.</p>
+  {{else}}<p>No credential has been issued.</p>{{end}}
+</section>
+{{end}}{{end}}

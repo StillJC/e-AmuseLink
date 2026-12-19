@@ -20,7 +20,7 @@ e-AmuseLink is an independent arcade preservation project and is not affiliated 
 
 ## Status
 
-Early development. The server runs the eamold game services for GuitarFreaks 8th–11th Mix and DrumMania 7th–10th Mix, with a management page in your browser. The original game protocol is not safe to offer on a network, so both accept connections from this computer only.
+Early development. The server runs the eamold game services for GuitarFreaks 8th–11th Mix and DrumMania 7th–10th Mix, with a management page in your browser. The original game protocol is not safe to offer on a network, so by default both accept connections from this computer only. Optionally, other computers' client programs can connect over TLS with a credential issued by the server; see [docs/REMOTE.md](docs/REMOTE.md) and, for client implementers, [docs/REMOTE_CLIENT.md](docs/REMOTE_CLIENT.md). The management page is never offered to the network.
 
 ## Running
 
@@ -31,6 +31,10 @@ e-AmuseLink [--data FOLDER] [--create-database]   run the game service and the m
 e-AmuseLink backup  [--data FOLDER]               write a verified backup into FOLDER/backups
 e-AmuseLink check   [--data FOLDER]               full integrity check and schema identification
 e-AmuseLink restore [--data FOLDER] BACKUP.db     replace the database with a backup
+e-AmuseLink remote list [--data FOLDER]           list remote client credentials
+e-AmuseLink remote authorize [--data FOLDER] [--days N] --out FILE NAME
+                                                  issue a remote client credential into FILE
+e-AmuseLink remote revoke [--data FOLDER] ID      revoke a remote client credential
 e-AmuseLink version
 ```
 
@@ -58,6 +62,7 @@ The page shows the game service's state, address, uptime and request counts, and
 - **Configuration:** the game service's port, the address games are told to use, the keepalive and ee'mall addresses, and the management page's port. Saving changes only those values in `config.yml`, keeping its comments and layout, and refuses to save over a file changed by something else since the page was loaded. Game settings take effect when the game service is next started; the management port when e-AmuseLink is next started.
 - **Database:** integrity check (with the game service stopped), backups on request, and restore of a backup from the `backups` folder, which needs the game service stopped (the page never stops it for you) and a confirmation for that exact file. There are no uploads, downloads, SQL, deletion or reset.
 - **Cabinets:** the cabinets and emulators that sent requests since e-AmuseLink started, with shortened identities. It is not a list of connections: the original protocol has none.
+- **Remote:** when remote connections are enabled, the listener's state and refusal counts, and the client credentials with their activity since start; issue a credential (downloaded by the browser, never kept by the server) or revoke one. See [docs/REMOTE.md](docs/REMOTE.md).
 - **Logs:** the latest 500 log lines, with a filter. **About:** version, license, source, credits and links.
 - **Games, Players, Rankings and Statistics:** read-only views of what the game services stored, one game at a time: each game's profiles and result counts; player profiles with their latest recorded results, personal bests and puzzle or EX progress; rankings for one chart (best result per card player, or every result); and counts and distributions. They work whether or not the game service runs, and never change the database. Counts are stored records, not play sessions. The games send no times, so e-AmuseLink records when it stores each result and when a game made or last changed a profile, and shows recent activity from those; results stored before database schema version 2 have no time and are never given one. Songs and courses are named from a catalog built into e-AmuseLink (see [docs/CATALOG.md](docs/CATALOG.md)), with the game's own number beside the name; a number the catalog does not know is shown alone. No game media or download is needed for this. Difficulty names are not known, so charts are shown by the game's own numbers. Card numbers are shortened, and links to players stop working when e-AmuseLink restarts or the database is replaced. The Overview shows a summary.
 
@@ -66,6 +71,8 @@ The page shows the game service's state, address, uptime and request counts, and
 **Security and its limits.** The management page listens on 127.0.0.1 only and is never offered to other machines; its port must be free, or e-AmuseLink does not start. Requests must be addressed to `127.0.0.1:port` (`localhost` is sent there), come from the page itself, and carry the session's form token. The page uses plain HTTP on this computer: it does not protect against programs run by your own Windows or Linux account, which can read the console and the data folder. Browsers send a site's cookies to every port of the same host, so another web server on 127.0.0.1, run by anyone using this computer, would receive the session cookie when your browser visits it; sign out when you are done if others use this computer. Sessions end on sign-out, after two hours unused, after twelve hours, and when e-AmuseLink exits. HTTPS by itself would not change this, since cookies are not kept apart by port; keeping the session out of cookies is planned with remote access.
 
 ### Known limitations
+
+- **Remote connections** are for client programs holding a credential, not for original cabinets, and have been tested on loopback only (Windows, Linux) with synthetic clients; ArcadeDuck has no remote mode yet. A credential does not prove scores genuine, and there are no user accounts or moderation: this is not a public hosting setup. See [docs/REMOTE.md](docs/REMOTE.md).
 
 - **GF10/DM9 song numbers 159 to 176.** These `netid` values mean different songs on cabinets that received different ee'mall updates, so e-AmuseLink does not name them, and a ranking for one of them may mix results of different songs. See [docs/CATALOG.md](docs/CATALOG.md).
 - **Names and difficulty.** Song and course names come from the games' own data and have not yet been checked against live play on every game; some GF10–GF11 titles are only known shortened, and difficulty names are not known (see [docs/CATALOG.md](docs/CATALOG.md)).

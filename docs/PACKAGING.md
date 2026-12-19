@@ -29,7 +29,7 @@ Every package holds only these files besides the executable:
 - `LICENSE` and `LICENSES/`, including `LICENSES/third-party/`: the license and notice files of each linked module,
   taken from its source, and those of the Go distribution;
 - `THIRD_PARTY_NOTICES.md`;
-- `docs/CATALOG.md`, `docs/LICENSING.md` and `docs/config.arcadeduck.yml`;
+- `docs/CATALOG.md`, `docs/LICENSING.md`, `docs/REMOTE.md`, `docs/REMOTE_CLIENT.md` and `docs/config.arcadeduck.yml`;
 - `SOURCE.txt`.
 
 The built-in song catalog is part of the executable. The catalog development tools (`tools/catalog`) are not

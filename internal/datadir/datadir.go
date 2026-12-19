@@ -119,6 +119,9 @@ func PrivacyWarnings(paths ...string) []string {
 	return warnings
 }
 
+// Exposure names who other than this user may read or change path ("Everyone", say), or returns "" if no one.
+func Exposure(path string) (string, error) { return exposure(path) }
+
 // Close releases the lock. The lock file itself stays: its existence means nothing.
 func (d *Dir) Close() error {
 	if d.lock == nil {
@@ -127,6 +130,13 @@ func (d *Dir) Close() error {
 	err := d.lock.Close()
 	d.lock = nil
 	return err
+}
+
+// Folder makes a folder inside the data folder, as private as the data folder's own subfolders, unless it exists,
+// and returns its path.
+func (d *Dir) Folder(elem ...string) (string, error) {
+	p := d.Join(elem...)
+	return p, d.mkdirOwned(p)
 }
 
 // Join returns a path inside the data folder.
