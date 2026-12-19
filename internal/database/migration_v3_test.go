@@ -143,7 +143,7 @@ func TestVersion2IsMigratedKeepingEveryRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Found != KindPreviousV2 || !report.Migrated || !strings.Contains(report.Backup, "before-v3") {
+	if report.Found != KindPreviousV2 || !report.Migrated || !strings.Contains(report.Backup, fmt.Sprintf("before-v%d", CurrentVersion)) {
 		t.Fatalf("report %+v", report)
 	}
 	c, err := s.Classify(ctx, h.DB)

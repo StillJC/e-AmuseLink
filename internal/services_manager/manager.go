@@ -164,9 +164,11 @@ func (m *servicesManager) dispatch(elm models.MethodXmlElement) (any, string, er
 				continue
 			}
 
-			// Modules answer "unknown call" for methods they do not have; the call fails only if none answers.
-			if r, err := callback.Dispatch(elm); err == nil {
-				return r, name, nil
+			// Modules answer "unknown call" for methods they do not have. The first module that has the method decides:
+			// its answer, or its failure, which must be reported as that module's and not as an unknown call.
+			r, err := callback.Dispatch(elm)
+			if err == nil || !strings.HasPrefix(err.Error(), "unknown call") {
+				return r, name, err
 			}
 		}
 	}

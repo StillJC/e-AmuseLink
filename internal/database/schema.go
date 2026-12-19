@@ -14,8 +14,9 @@ import (
 // from upstream be8d773 onward, unchanged through the ArcadeDuck integration commits. Version 2 records when
 // results were stored and profiles made or changed, and keeps card identities unique per instrument rather than
 // across guitar and drums (see migrationV2). Version 3 adds the song and course catalog tables (see migrationV3 and
-// internal/catalog). Databases made by eamold itself carry user_version 0.
-const CurrentVersion = 3
+// internal/catalog). Version 4 lets distinct GF11/DM10 cards share an IR registration ID (see migrationV4). Databases
+// made by eamold itself carry user_version 0.
+const CurrentVersion = 4
 
 // Earlier eamold schemas, each the concatenation of every services/*/sql/schema.sql of one upstream commit. They are
 // used only to recognize a database; see history/*.sql for their sources.
@@ -34,6 +35,8 @@ const (
 	baselineV1 = "history/e-amuselink-v1.sql"
 	// e-AmuseLink schema version 2 (S3.5).
 	baselineV2 = "history/e-amuselink-v2.sql"
+	// e-AmuseLink schema version 3 (S3.6).
+	baselineV3 = "history/e-amuselink-v3.sql"
 )
 
 // Kind is what Classify found in a database.
@@ -49,13 +52,14 @@ const (
 	KindUnknown                       // anything else
 	KindPreviousV1                    // user_version 1, e-AmuseLink schema version 1
 	KindPreviousV2                    // user_version 2, e-AmuseLink schema version 2
+	KindPreviousV3                    // user_version 3, e-AmuseLink schema version 3
 )
 
 // Migratable says whether a database of this kind can be used: it is current, or e-AmuseLink brings it up to date,
 // after a backup, the next time the game service starts.
 func (k Kind) Migratable() bool {
 	switch k {
-	case KindCurrent, KindPreviousV1, KindPreviousV2, KindLegacyCurrent, KindLegacyRelease2024:
+	case KindCurrent, KindPreviousV1, KindPreviousV2, KindPreviousV3, KindLegacyCurrent, KindLegacyRelease2024:
 		return true
 	}
 	return false
@@ -77,6 +81,8 @@ func (k Kind) String() string {
 		return "e-AmuseLink schema version 1"
 	case KindPreviousV2:
 		return "e-AmuseLink schema version 2"
+	case KindPreviousV3:
+		return "e-AmuseLink schema version 3"
 	case KindNewer:
 		return "newer than this e-AmuseLink"
 	default:
@@ -99,6 +105,7 @@ type Schemas struct {
 	initial     map[string]shape
 	v1          map[string]shape
 	v2          map[string]shape
+	v3          map[string]shape
 	v1SQL       string // SQL that creates the version 1 schema; tests make older databases with it
 }
 
@@ -131,7 +138,7 @@ func LoadSchemas(services fs.FS) (*Schemas, error) {
 	for _, h := range []struct {
 		file string
 		dst  *map[string]shape
-	}{{baselineRelease2024, &s.release2024}, {baselineInitial, &s.initial}, {baselineV1, &s.v1}, {baselineV2, &s.v2}} {
+	}{{baselineRelease2024, &s.release2024}, {baselineInitial, &s.initial}, {baselineV1, &s.v1}, {baselineV2, &s.v2}, {baselineV3, &s.v3}} {
 		text, err := history.ReadFile(h.file)
 		if err != nil {
 			return nil, err
@@ -169,6 +176,12 @@ func (s *Schemas) Classify(ctx context.Context, db querier) (Classification, err
 	case c.UserVersion == CurrentVersion:
 		if c.Differences = diff(s.fingerprint, got); len(c.Differences) == 0 {
 			c.Kind = KindCurrent
+		} else {
+			c.Kind = KindUnknown
+		}
+	case c.UserVersion == 3:
+		if c.Differences = diff(s.v3, got); len(c.Differences) == 0 {
+			c.Kind = KindPreviousV3
 		} else {
 			c.Kind = KindUnknown
 		}

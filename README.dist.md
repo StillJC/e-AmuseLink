@@ -51,7 +51,7 @@ The guitar and drum games of a generation share tables but never their records: 
 scores and settings for each card number in each game. Whether a physical card works in another game is decided by
 the game itself, when it reads the card, before it contacts any server. e-AmuseLink cannot make a game accept a card
 it rejects. GuitarFreaks 11th Mix and DrumMania 10th Mix, for example, have each been seen to reject a card the other
-wrote.
+wrote. Nor does e-AmuseLink carry a profile from one generation into another: each game starts its own.
 
 ## Addresses and ports
 
@@ -107,7 +107,7 @@ e-AmuseLink refuses to start and says why.
   program. What was recorded since that backup is not in it; the database it replaces is kept in
   `backups/replaced-<time>/`, and the newer program can use it again. The older program refuses to open or restore a
   database from the newer one, and leaves it unchanged. Database schema versions so far: 1 and 2 (earlier test
-  builds), 3 (song catalog; this build).
+  builds), 3 (song catalog), 4 (GF11/DM10 card registration; this build).
 
 Do not open the database with other programs while e-AmuseLink runs or during a restore.
 
@@ -121,9 +121,6 @@ does not know is shown alone. No game media or download is needed. See `docs/CAT
 
 - Local use only: the game service and the management page accept connections from this computer only. Remote access,
   public hosting and user accounts are not part of this build.
-- GF11/DM10 card registration: the games' IR ID (`irid`) is accepted once only, and what the games send in it has not
-  been captured yet. A card registered on one instrument may be unable to register on the other if both send the same
-  IR ID, and a second card whose IR ID is empty cannot register. Scores of registered cards are not affected.
 - GF10/DM9 song numbers 159 to 176 mean different songs on cabinets with different ee'mall updates, so they are not
   named, and a ranking for one of them may mix different songs.
 - Some GF10–GF11 titles are known only shortened (shown with "…"); GF11/DM10 ee'mall songs have no titles; artists and

@@ -67,7 +67,6 @@ The page shows the game service's state, address, uptime and request counts, and
 
 ### Known limitations
 
-- **GF11/DM10 card registration.** The database accepts each IR ID (`irid`, sent by GuitarFreaks 11th Mix and DrumMania 10th Mix when a card registers) once only. What the games put in it has not been captured yet. Until it has, a card registered on one instrument may be unable to register on the other if both games send the same IR ID, and a second card whose IR ID is empty cannot register. Scores of registered cards are not affected.
 - **GF10/DM9 song numbers 159 to 176.** These `netid` values mean different songs on cabinets that received different ee'mall updates, so e-AmuseLink does not name them, and a ranking for one of them may mix results of different songs. See [docs/CATALOG.md](docs/CATALOG.md).
 - **Names and difficulty.** Song and course names come from the games' own data and have not yet been checked against live play on every game; some GF10–GF11 titles are only known shortened, and difficulty names are not known (see [docs/CATALOG.md](docs/CATALOG.md)).
 

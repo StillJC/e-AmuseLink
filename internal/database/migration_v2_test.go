@@ -120,7 +120,7 @@ func TestVersion1IsMigratedKeepingEveryRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Found != KindPreviousV1 || !report.Migrated || !strings.Contains(report.Backup, "before-v3") {
+	if report.Found != KindPreviousV1 || !report.Migrated || !strings.Contains(report.Backup, fmt.Sprintf("before-v%d", CurrentVersion)) {
 		t.Fatalf("report %+v", report)
 	}
 	c, err := s.Classify(ctx, h.DB)
@@ -172,10 +172,11 @@ func TestVersion1IsMigratedKeepingEveryRow(t *testing.T) {
 	mustExec(`INSERT INTO gf10dm9_card_profile (game_type, cardid, name, pass) VALUES (1, 'CARDC', 'TEN', '1234')`)
 	mustExec(`INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass) VALUES (0, 43, 'CARDD', 'IR2', 'ELEVEN', '5678')`)
 	mustExec(`INSERT INTO gf9dm8_puzzles (game_type, cardid, number, flags, out) VALUES (1, 'CARDB', 1, 0, 0)`)
+	// Since version 4, distinct cards may share an irid (see migrationV4).
+	mustExec(`INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass) VALUES (1, 45, 'CARDE', 'IR1', 'X', '0')`)
 	for _, q := range []string{
 		`INSERT INTO gf10dm9_card_profile (game_type, cardid, name, pass) VALUES (0, 'CARDC', 'X', '0')`,
 		`INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass) VALUES (1, 44, 'CARDD', 'IR3', 'X', '0')`,
-		`INSERT INTO gf11dm10_card_profile (game_type, gdid, cardid, irid, name, pass) VALUES (1, 45, 'CARDE', 'IR1', 'X', '0')`,
 		`INSERT INTO gf9dm8_puzzles (game_type, cardid, number, flags, out) VALUES (1, 'CARDB', 1, 0, 0)`,
 	} {
 		if _, err := db.Exec(q); err == nil {

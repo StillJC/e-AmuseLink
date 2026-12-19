@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,7 +235,9 @@ func TestRefusedDatabasesAreUnchanged(t *testing.T) {
 		words string
 	}{
 		{"initial eamold schema", func(t *testing.T, p string) { makeDB(t, p, historySQL(t, baselineInitial), scoreRow) }, ErrUnsupported, "b8366f2"},
-		{"newer version", func(t *testing.T, p string) { makeDB(t, p, s.current, "PRAGMA user_version = 4") }, ErrUnsupported, "newer"},
+		{"newer version", func(t *testing.T, p string) {
+			makeDB(t, p, s.current, fmt.Sprintf("PRAGMA user_version = %d", CurrentVersion+1))
+		}, ErrUnsupported, "newer"},
 		{"foreign version", func(t *testing.T, p string) { makeDB(t, p, s.v1SQL, "PRAGMA user_version = 77") }, ErrUnsupported, "77"},
 		{"extra table", func(t *testing.T, p string) { makeDB(t, p, s.v1SQL, "CREATE TABLE mine (x)") }, ErrUnsupported, "unexpected table mine"},
 		{"missing column", func(t *testing.T, p string) {

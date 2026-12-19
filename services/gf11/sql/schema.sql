@@ -3,7 +3,9 @@ CREATE TABLE gf11dm10_card_profile (
     gdid INTEGER NOT NULL,
 
     cardid TEXT NOT NULL,
-    irid TEXT NOT NULL UNIQUE,
+    -- The game's Internet Ranking registration ID: 10 characters the game derives from the card number and the PIN
+    -- just before cardregist. Distinct cards can derive the same one, so it is not an identity (see migrationV4).
+    irid TEXT NOT NULL,
     name TEXT NOT NULL,
     pass VARCHAR(4) NOT NULL,
     type INTEGER NOT NULL DEFAULT 0,

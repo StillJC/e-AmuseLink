@@ -188,7 +188,7 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 			return fail(fmt.Errorf("database %s: %w", path, err))
 		}
 		return h, report, nil
-	case KindPreviousV1, KindPreviousV2, KindLegacyCurrent, KindLegacyRelease2024:
+	case KindPreviousV1, KindPreviousV2, KindPreviousV3, KindLegacyCurrent, KindLegacyRelease2024:
 		// handled below
 	case KindEmpty:
 		return fail(fmt.Errorf("%w: %s exists but has no tables. It was not made by eamold or e-AmuseLink; move it "+
@@ -218,14 +218,17 @@ func Prepare(ctx context.Context, path, backupsDir string, schemas *Schemas, all
 	if c.Kind == KindLegacyRelease2024 {
 		statements = migrationRelease2024
 	}
-	if c.Kind != KindPreviousV1 && c.Kind != KindPreviousV2 {
+	if c.Kind != KindPreviousV1 && c.Kind != KindPreviousV2 && c.Kind != KindPreviousV3 {
 		// An unversioned eamold database has, after the step above, the version 1 schema.
 		statements = append(statements[:len(statements):len(statements)], "PRAGMA user_version = 1")
 	}
-	if c.Kind != KindPreviousV2 {
+	if c.Kind != KindPreviousV2 && c.Kind != KindPreviousV3 {
 		statements = append(statements[:len(statements):len(statements)], migrationV2...)
 	}
-	statements = append(statements[:len(statements):len(statements)], migrationV3...)
+	if c.Kind != KindPreviousV3 {
+		statements = append(statements[:len(statements):len(statements)], migrationV3...)
+	}
+	statements = append(statements[:len(statements):len(statements)], migrationV4...)
 	if err := apply(ctx, db, statements, schemas); err != nil {
 		return fail(fmt.Errorf("updating %s (unchanged; backup %s): %w", path, backup, err))
 	}
@@ -421,6 +424,46 @@ var migrationV3 = []string{`CREATE TABLE catalog_info (
     code INTEGER NOT NULL,
     PRIMARY KEY (family, number, position)
 )`}
+
+// migrationV4 is the change from schema version 3 to 4, frozen as it was written (see migrationV2). It rebuilds the
+// GF11/DM10 profile table without irid UNIQUE, which SQLite cannot drop in place; nothing else changes.
+//
+// GF11 and DM10 send irid only in cardregist. Both compute it there, with the same routine, from the card number and
+// the PIN: always 10 characters, never empty. It is the code a player used to register on Konami's Internet Ranking
+// site, not a card identity. The routine keeps only part of the card number, so distinct cards with the same PIN can
+// derive the same irid, and the constraint then refused the second card's registration on every attempt. e-AmuseLink
+// never looks a profile up by irid. A profile's identity stays its primary key, (game_type, gdid), and the card's
+// (game_type, cardid), which is still unique.
+//
+// Every row is copied with its rowid and every column, created_at and updated_at included, so no record, identifier,
+// relationship or time changes. The table has no INTEGER PRIMARY KEY or AUTOINCREMENT, and no other table refers to
+// it by rowid. A variable only so that tests can substitute a faulty migration.
+var migrationV4 = []string{
+	`CREATE TABLE gf11dm10_card_profile_v4 (
+    game_type INTEGER NOT NULL DEFAULT 0,
+    gdid INTEGER NOT NULL,
+
+    cardid TEXT NOT NULL,
+    irid TEXT NOT NULL,
+    name TEXT NOT NULL,
+    pass VARCHAR(4) NOT NULL,
+    type INTEGER NOT NULL DEFAULT 0,
+    update_flag INTEGER NOT NULL DEFAULT 0,
+    puzzle_no INTEGER NOT NULL DEFAULT 0,
+    recovery INTEGER NOT NULL DEFAULT 0,
+    skill INTEGER NOT NULL DEFAULT 0,
+    expired INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER,
+    updated_at INTEGER,
+
+    PRIMARY KEY(game_type, gdid),
+    UNIQUE(game_type, cardid)
+)`,
+	"INSERT INTO gf11dm10_card_profile_v4 (rowid, game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, created_at, updated_at) " +
+		"SELECT rowid, game_type, gdid, cardid, irid, name, pass, type, update_flag, puzzle_no, recovery, skill, expired, created_at, updated_at FROM gf11dm10_card_profile",
+	"DROP TABLE gf11dm10_card_profile",
+	"ALTER TABLE gf11dm10_card_profile_v4 RENAME TO gf11dm10_card_profile",
+}
 
 // Catalog maintenance. The catalog tables only name songs; nothing in them is needed to store or read a result.
 // So a problem with the catalog never stops a database from being used: it is reported (Report.Catalog) and the

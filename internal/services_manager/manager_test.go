@@ -33,7 +33,7 @@ func (testModule) Dispatch(elm models.MethodXmlElement) (any, error) {
 type testService struct{}
 
 func (testService) AcceptsRequest(model models.ModelString) bool { return model.Model() == "TST" }
-func (testService) GetModuleMap() ModuleMap                     { return ModuleMap{"echo": testModule{}} }
+func (testService) GetModuleMap() ModuleMap                      { return ModuleMap{"echo": testModule{}} }
 
 func newTestManager(cfg config.Config) ServicesManager {
 	m := NewServicesManager(cfg)
@@ -215,5 +215,67 @@ func TestCallTakenByAnotherModuleIsLabelledByIt(t *testing.T) {
 	want := []string{"TST 0000000000000000 echo.get true", "TST 0000000000000000 echo.get true"}
 	if strings.Join(obs.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("observer saw %q, want %q", obs.calls, want)
+	}
+}
+
+// failingModule has one call, which fails, as a registration does when its write is refused.
+type failingModule struct{}
+
+func (failingModule) Name() string { return "local" }
+func (failingModule) Url() *string { return nil }
+func (failingModule) Dispatch(elm models.MethodXmlElement) (any, error) {
+	if elm.Method == "regist" {
+		return nil, fmt.Errorf("regist: couldn't register profile: refused")
+	}
+	return nil, fmt.Errorf("unknown call %s %s %s", elm.Model, elm.Module, elm.Method)
+}
+
+// otherModule has no calls of its own under gamedata, like every real module but the game's local one.
+type otherModule struct{}
+
+func (otherModule) Name() string { return "other" }
+func (otherModule) Url() *string { return nil }
+func (otherModule) Dispatch(elm models.MethodXmlElement) (any, error) {
+	return nil, fmt.Errorf("unknown call %s %s %s", elm.Model, elm.Module, elm.Method)
+}
+
+type failingService struct{}
+
+func (failingService) AcceptsRequest(model models.ModelString) bool { return model.Model() == "TSF" }
+func (failingService) GetModuleMap() ModuleMap {
+	return ModuleMap{"other": otherModule{}, "keepalive": nil, "local": failingModule{}}
+}
+
+// A call that a module has but fails, sent under a tag no module is registered under, is answered as a failure and
+// recorded as that module's call, not as an unknown one.
+func TestFailedCallIsReportedAsItsModules(t *testing.T) {
+	obs := &recordingObserver{}
+	m := NewServicesManagerWithObserver(config.Config{}, obs)
+	m.RegisterService("TSF:*:*:*", failingService{})
+	for i := 0; i < 20; i++ { // module order varies between runs
+		rec := post(t, m, []byte(`<call model="TSF:J:A:A:2004000000" srcid="0000000000000000"><gamedata method="regist"/></call>`), nil)
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `fault="-1"`) {
+			t.Fatalf("failed call answered %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	for _, c := range obs.calls {
+		if c != "TSF 0000000000000000 local.regist false" {
+			t.Fatalf("observer saw %q", c)
+		}
+	}
+}
+
+// A method no module has is still an unknown call: answered as a failure, and labelled without the request's own
+// module or method names.
+func TestUnknownCallStaysUnknown(t *testing.T) {
+	obs := &recordingObserver{}
+	m := NewServicesManagerWithObserver(config.Config{}, obs)
+	m.RegisterService("TSF:*:*:*", failingService{})
+	rec := post(t, m, []byte(`<call model="TSF:J:A:A:2004000000" srcid="0000000000000000"><gamedata method="secretname"/></call>`), nil)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `fault="-1"`) {
+		t.Fatalf("unknown call answered %d %s", rec.Code, rec.Body.String())
+	}
+	if len(obs.calls) != 1 || obs.calls[0] != "TSF 0000000000000000 unrecognized module.unrecognized method false" {
+		t.Fatalf("observer saw %q", obs.calls)
 	}
 }

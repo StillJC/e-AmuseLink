@@ -57,8 +57,8 @@ to them:
     again before it commits; any failure rolls the whole replacement back. Only the catalog tables are touched, so
     no backup is made; profiles, results, score ids and autoincrement sequences are unchanged.
 - **Older and newer e-AmuseLink.** The catalog in the database always becomes the running program's. An older
-  e-AmuseLink started on a database last used by a newer one writes its own, older catalog (schema version 3 is
-  the same); the newer one writes its catalog back on its next start. Game data is unaffected either way. A newer
+  e-AmuseLink of the same schema version, started on a database last used by a newer one, writes its own, older
+  catalog; the newer one writes its catalog back on its next start. Game data is unaffected either way. A newer
   *schema* version is refused as before.
 
 ### When the catalog cannot be used

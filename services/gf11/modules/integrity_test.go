@@ -20,12 +20,13 @@ func register(t *testing.T, m *moduleLocal, card, irid string) (string, error) {
 	return strconv.Itoa(reply.(*models.Response_GameData_CardRegist).Card.GdId), nil
 }
 
-// A card registered on GF11 can register on DM10 (with its own irid; whether the games send the same irid on both
-// is not known). A drum result recalculates only the drum profile's skill.
+// A card registered on GF11 can register on DM10. Both games derive irid from the card number and PIN with the same
+// routine, so the same card and PIN send the same irid on both (newTestModule registered it with this one). A drum
+// result recalculates only the drum profile's skill.
 func TestOneCardOnBothInstruments(t *testing.T) {
 	guitar, conn, guitarID := newTestModule(t)
 	drums := NewModuleLocal(conn, 1)
-	drumID, err := register(t, drums, "0123456789abcdef", "IRDRUM")
+	drumID, err := register(t, drums, "0123456789abcdef", "")
 	if err != nil {
 		t.Fatalf("drum registration: %v", err)
 	}
