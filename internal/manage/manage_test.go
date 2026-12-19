@@ -1338,18 +1338,24 @@ func TestNoCredentialWithoutRandomNumbers(t *testing.T) {
 }
 
 // The About page links the exact source revision of a build from a clean tree, and none for a modified tree.
-func TestBuildRevision(t *testing.T) {
-	for version, want := range map[string]string{
-		"1.0.0 (5d923eae763c)":          "5d923eae763c",
-		"dev (5d923eae763c+modified)":   "",
-		"dev":                           "",
-		"s1-review (e38a)":              "e38a",
-		"dev (not a revision)":          "",
-		"dev ()":                        "",
-		"dev (5d923eae763c) extra text": "",
+func TestLinkedRevision(t *testing.T) {
+	full := "cf7db0d55152ec2fcdd709036100766f2c91d69e"
+	for _, c := range []struct {
+		revision string
+		modified bool
+		want     string
+	}{
+		{full, false, full},
+		{full, true, ""},
+		{"5d923eae763c", false, "5d923eae763c"},
+		{"", false, ""},
+		{"e38a", false, ""},
+		{"not a revision", false, ""},
+		{full + "0", false, ""},
+		{"CF7DB0D55152", false, ""},
 	} {
-		if got := buildRevision(version); got != want {
-			t.Errorf("%q: %q, want %q", version, got, want)
+		if got := linkedRevision(c.revision, c.modified); got != c.want {
+			t.Errorf("%q %v: %q, want %q", c.revision, c.modified, got, c.want)
 		}
 	}
 }

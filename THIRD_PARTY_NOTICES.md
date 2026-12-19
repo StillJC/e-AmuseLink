@@ -1,6 +1,6 @@
 # Third-party notices
 
-e-AmuseLink links the following Go modules (from `go version -m` of the built executable), and the Go standard library. Each is used under the license shown; the full license texts are in each module's source at the version given. Release packages are to include those texts.
+e-AmuseLink links the following Go modules, and the Go standard library. Each is used under the license shown. Every package carries the full license and notice texts of each module, and of the Go distribution, in `LICENSES/third-party/`, taken from the exact module source it was built with; that source is in the package's dependency-sources archive.
 
 | Module | Version | License |
 |---|---|---|
@@ -8,6 +8,7 @@ e-AmuseLink links the following Go modules (from `go version -m` of the built ex
 | github.com/beevik/etree | v1.4.0 | BSD-2-Clause |
 | github.com/dustin/go-humanize | v1.0.1 | MIT |
 | github.com/golang-jwt/jwt | v3.2.2+incompatible | MIT |
+| github.com/google/uuid | v1.6.0 | BSD-3-Clause |
 | github.com/labstack/echo/v4 | v4.12.0 | MIT |
 | github.com/labstack/gommon | v0.4.2 | MIT |
 | github.com/mattn/go-colorable | v0.1.13 | MIT |
@@ -18,6 +19,7 @@ e-AmuseLink links the following Go modules (from `go version -m` of the built ex
 | github.com/valyala/fasttemplate | v1.2.2 | MIT |
 | golang.org/x/crypto | v0.22.0 | BSD-3-Clause (with PATENTS grant) |
 | golang.org/x/net | v0.24.0 | BSD-3-Clause (with PATENTS grant) |
+| golang.org/x/sys | v0.19.0 | BSD-3-Clause (with PATENTS grant); Linux builds only |
 | golang.org/x/text | v0.14.0 | BSD-3-Clause (with PATENTS grant) |
 | golang.org/x/time | v0.5.0 | BSD-3-Clause (with PATENTS grant) |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT and Apache-2.0 (see its LICENSE and NOTICE) |

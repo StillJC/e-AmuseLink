@@ -34,7 +34,7 @@ e-AmuseLink restore [--data FOLDER] BACKUP.db     replace the database with a ba
 e-AmuseLink version
 ```
 
-The Windows executable is `e-AmuseLink.exe`; on Linux it is `e-amuselink`. Running it with no command starts the game service on `127.0.0.1:8080` and the management page on `http://127.0.0.1:8081`, and opens that page in your default browser; Ctrl+C, or Shut down on the page, ends both.
+The Windows executable is `e-AmuseLink.exe`; on Linux it is `e-amuselink`. Packages are portable: unpack and run; [README.dist.md](README.dist.md), included in each package as its README, is the user guide (quick start, ArcadeDuck, upgrading, backup and restore, downgrading). Running it with no command starts the game service on `127.0.0.1:8080` and the management page on `http://127.0.0.1:8081`, and opens that page in your default browser; Ctrl+C, or Shut down on the page, ends both.
 
 **Scripts and services:** run with `--headless` to keep the behaviour of earlier versions: no management page, no browser, and an exit if the game service cannot start. Without it, e-AmuseLink now also binds the management port, opens a browser, and keeps running when the game service fails to start, so that the page can show why.
 
@@ -81,13 +81,19 @@ Settings eamold accepted that e-AmuseLink refuses: listening on anything other t
 
 Requires Go 1.22 or later. No C compiler is needed.
 
+Portable packages (Windows x64 ZIP, Linux x64 and ARM64 tar.gz), their corresponding source and SHA-256 checksums are
+made by one command, the same on every system, from the repository root, into a folder outside the repository:
+
 ```
-go build -o e-AmuseLink.exe .
+go run ./tools/package -out ../e-AmuseLink-packages
 ```
+
+See [docs/PACKAGING.md](docs/PACKAGING.md). For development, `go build .` builds the program alone; it reports the
+revision of the checkout it was built in, with `+modified` when the checkout had changes.
 
 The Windows icon comes from `rsrc_windows_amd64.syso`, generated from `e-AmuseLink_icon.ico` with `go generate`. The SQL in `services/*/db` is generated from the schema and query files by [sqlc](https://sqlc.dev/); the generated code is committed, so building needs only Go.
 
-GitHub Actions tests and builds every push and pull request and keeps the builds as workflow artifacts. It publishes nothing: there are no automatic releases.
+GitHub Actions tests every push and pull request, makes the packages with the same command, and keeps them as workflow artifacts. It publishes nothing: there are no automatic releases, tags or deployments.
 
 ## Credits
 

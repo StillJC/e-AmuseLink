@@ -900,23 +900,18 @@ type aboutData struct {
 	Catalog                              *gameplay.CatalogStatus // nil when the database cannot be read
 }
 
-// buildRevision finds the source revision in a version string such as "1.0.0 (5d923eae763c)". A build from a
-// modified tree ("…+modified") or without a revision has none that can be linked.
-func buildRevision(version string) string {
-	i := strings.LastIndex(version, "(")
-	if i < 0 || !strings.HasSuffix(version, ")") {
+// linkedRevision is the source revision a build's page can link to: a full or abbreviated Git commit id, and only
+// for a build whose source did not differ from it. A modified or unknown source has none.
+func linkedRevision(revision string, modified bool) string {
+	if modified || len(revision) < 7 || len(revision) > 40 || strings.Trim(revision, "0123456789abcdef") != "" {
 		return ""
 	}
-	rev := version[i+1 : len(version)-1]
-	if rev == "" || strings.HasSuffix(rev, "+modified") || strings.Trim(rev, "0123456789abcdef") != "" {
-		return ""
-	}
-	return rev
+	return revision
 }
 
 func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request, req request) {
 	d := aboutData{Version: s.app.Status().Version, Repository: repositoryURL, Discord: discordURL, Eamold: eamoldURL}
-	if d.Revision = buildRevision(d.Version); d.Revision != "" {
+	if d.Revision = linkedRevision(app.Source()); d.Revision != "" {
 		d.RevisionURL = repositoryURL + "/tree/" + d.Revision
 	}
 	// The catalog's state needs the database; the About page is shown without it.

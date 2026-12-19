@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -85,6 +86,13 @@ func run(args []string) int {
 	case "", "backup", "check", "restore":
 	case "version":
 		fmt.Println("e-AmuseLink", app.BuildVersion())
+		if revision, modified := app.Source(); revision != "" {
+			fmt.Println("source revision", revision)
+			if modified {
+				fmt.Println("built from source that differs from this revision")
+			}
+		}
+		fmt.Println("built with", runtime.Version(), runtime.GOOS+"/"+runtime.GOARCH)
 		return 0
 	default:
 		fs.Usage()

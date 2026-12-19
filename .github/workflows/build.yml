@@ -1,5 +1,5 @@
-# Tests and builds e-AmuseLink. It publishes nothing: no releases, tags or packages are made here. The builds are
-# kept as workflow artifacts for testing. Releases are made deliberately, from a tagged and reviewed revision.
+# Tests and packages e-AmuseLink. It publishes nothing: no releases, tags or deployments are made here. The packages
+# are kept as workflow artifacts for testing. Releases are made deliberately, from a reviewed revision.
 name: Test and build
 
 permissions:
@@ -40,22 +40,11 @@ jobs:
       - name: Test
         run: go test ./...
 
-  build:
+  # The packages are made exactly as on a developer's machine: one command, the same build for every platform.
+  # macOS is not packaged until it can be tested on macOS.
+  package:
     needs: [ tests ]
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        include:
-          - { goos: windows, goarch: amd64, binary: e-AmuseLink.exe }
-          - { goos: linux,   goarch: amd64, binary: e-amuselink }
-          - { goos: linux,   goarch: arm64, binary: e-amuselink }
-          - { goos: darwin,  goarch: arm64, binary: e-amuselink }
-
-    env:
-      CGO_ENABLED: 0
-      GOOS: ${{ matrix.goos }}
-      GOARCH: ${{ matrix.goarch }}
 
     steps:
       - uses: actions/checkout@v4
@@ -65,21 +54,12 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The dependencies are exactly those in go.mod and go.sum; the build may not change them.
-      - name: Build
-        run: |
-          go build -mod=readonly -trimpath -o "dist/${{ matrix.binary }}" .
+      # The dependencies are exactly those in go.mod and go.sum; the packaging tool builds with -mod=readonly.
+      - name: Package
+        run: go run ./tools/package -out "${{ runner.temp }}/packages"
 
-      # The licenses and notices go with every copy of the program, and the README says where its source is.
-      - name: Add licenses and README
-        run: |
-          cp LICENSE THIRD_PARTY_NOTICES.md dist/
-          cp -r LICENSES dist/
-          cp README.dist.md dist/README.md
-          echo "${GITHUB_SHA}" > dist/SOURCE-REVISION.txt
-
-      - name: Keep the build as a workflow artifact
+      - name: Keep the packages as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: e-AmuseLink-${{ matrix.goos }}-${{ matrix.goarch }}-${{ github.sha }}
-          path: dist/
+          name: e-AmuseLink-packages-${{ github.sha }}
+          path: ${{ runner.temp }}/packages/
