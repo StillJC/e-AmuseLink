@@ -4,7 +4,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(strftime('%s', 'now') AS INT
 
 -- name: RecalculateTotalSkillPointsForCardId :exec
 UPDATE gf10dm9_card_profile
-SET skill = (SELECT SUM(t.max_skill)
+SET skill = (SELECT COALESCE(SUM(t.max_skill), 0)
 FROM (
     SELECT gs.netid, MAX(gs.skill) AS max_skill
     FROM gf10dm9_scores AS gs

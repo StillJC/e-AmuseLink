@@ -535,7 +535,7 @@ func (q *Queries) IsBestScore(ctx context.Context, arg IsBestScoreParams) (int64
 
 const recalculateTotalSkillPointsForGdid = `-- name: RecalculateTotalSkillPointsForGdid :exec
 UPDATE gf11dm10_card_profile
-SET skill = (SELECT SUM(t.max_skill)
+SET skill = (SELECT COALESCE(SUM(t.max_skill), 0)
 FROM (
     SELECT gs.netid, MAX(gs.skill) AS max_skill
     FROM gf11dm10_scores AS gs

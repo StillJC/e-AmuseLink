@@ -39,7 +39,7 @@ WHERE cardid = ?;
 
 -- name: RecalculateTotalSkillPointsForCardId :exec
 UPDATE gf9dm8_card_profile
-SET skill = (SELECT SUM(t.max_skill)
+SET skill = (SELECT COALESCE(SUM(t.max_skill), 0)
 FROM (
     SELECT gs.music_num, MAX(gs.skill) AS max_skill
     FROM gf9dm8_scores AS gs
