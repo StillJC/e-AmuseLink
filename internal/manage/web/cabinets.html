@@ -1,13 +1,15 @@
-{{define "content"}}
-<p class="hint">Cabinets and emulators that sent requests since e-AmuseLink started, most recent first, at most 64. This is not a list of connections: the original protocol has none to watch and no authentication, so a cabinet shown here may have been switched off since, and its identity is what it reported. Nothing here is saved.</p>
-{{if .Data}}
-<div class="table card"><table>
-  <thead><tr><th>Via</th><th>Game</th><th>Model</th><th>Cabinet</th><th>Last seen</th><th>First seen</th><th>Last call</th><th>Requests</th><th>Failed</th></tr></thead>
-  <tbody>{{range .Data}}
-    <tr><td>{{if .Client}}remote <code>{{.Client}}</code>{{else}}this computer{{end}}</td><td>{{.Game}}</td><td><code>{{.Model}}</code></td><td><code>{{.Cabinet}}</code></td>
-    <td>{{.Ago}} ago <span class="hint">{{clock .LastSeen}}</span></td><td>{{clock .FirstSeen}}</td>
-    <td><code>{{.LastCall}}</code></td><td>{{.Requests}}</td><td>{{.Failures}}</td></tr>{{end}}
-  </tbody></table></div>
-<p class="hint">"Via" is the remote client credential the requests came with: it names the client program that sent them, not the cabinet, and one client can serve several cabinets. Cabinet identities are shortened. "not a PCBID" groups requests whose source ID is not in the form games use.</p>
-{{else}}<section class="card"><p>No cabinet has sent a request since e-AmuseLink started.</p></section>{{end}}
-{{end}}
+{{define "content"}}{{with .Data}}
+<div id="cabinets" data-fragment="/api/cabinets">
+  <div class="live">
+    <a class="button quiet" href="/cabinets" data-field="refresh">Refresh</a>
+    <span data-field="live" role="status"><noscript>This page updates itself only with JavaScript; use Refresh.</noscript></span>
+  </div>
+  <div data-field="content">{{template "cabinets" .}}</div>
+</div>
+<section class="card">
+  <h2>What this shows</h2>
+  <p class="hint"><strong>Active</strong> means that the cabinet sent a request within the last {{.Timeout}}, since the game service last started. It is not a connection: the original protocol has none to watch, so a cabinet that was switched off stays active until that time has passed, and one that sends nothing for longer shows as inactive although it is on. The time is <code>management.cabinet_inactive_after</code> in config.yml.</p>
+  <p class="hint">A cabinet's model and PCBID are what it reported; nothing authenticates them, and PCBIDs are shortened here. Cabinets reporting the same PCBID and model the same way are one entry. "Remote" names the client credential the requests came with: the client program, not the cabinet, and one client can serve several cabinets.</p>
+  <p class="hint">Nothing here is saved. Cabinets are remembered until e-AmuseLink exits, at most {{.Max}} and at most {{.MaxSource}} from this computer or any one remote client; the one seen longest ago is forgotten first.</p>
+</section>
+{{end}}{{end}}

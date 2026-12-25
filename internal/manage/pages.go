@@ -287,7 +287,7 @@ func (s *Server) status() statusView {
 		ServicesHost: st.ServicesHost,
 		Requests:     itoa(st.Requests),
 		Failures:     itoa(st.Failures),
-		Cabinets:     strconv.Itoa(len(st.Cabinets)),
+		Cabinets:     strconv.Itoa(activeCabinets(st.Cabinets)),
 		Busy:         busy,
 		Warnings:     []string{},
 	}
@@ -777,63 +777,6 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request, req request) st
 		s.auth.addFlash(id, flash{"error", s.busyMessage()})
 	}
 	return back
-}
-
-// Cabinets.
-
-// Games by model code, and specification where one code has two games: the services that answer them, named as in
-// eamold's list of supported games.
-var games = map[string]string{
-	"C07:A": "DrumMania 7th Mix",
-	"C07:B": "DrumMania 7th Mix Power-Up Version",
-	"C08:A": "GuitarFreaks 8th Mix",
-	"C08:B": "GuitarFreaks 8th Mix Power-Up Version",
-	"C38":   "DrumMania 8th Mix",
-	"C39":   "GuitarFreaks 9th Mix",
-	"D09":   "DrumMania 9th Mix",
-	"D10":   "GuitarFreaks 10th Mix",
-	"D39":   "GuitarFreaks 11th Mix",
-	"D40":   "DrumMania 10th Mix",
-}
-
-func gameName(model string) string {
-	f := strings.Split(model, ":")
-	if len(f) >= 3 {
-		if g := games[f[0]+":"+f[2]]; g != "" {
-			return g
-		}
-	}
-	if g := games[f[0]]; g != "" {
-		return g
-	}
-	return "Not a game e-AmuseLink serves"
-}
-
-// maskSourceID shows enough of a PCBID to tell cabinets apart: the first and last four digits.
-func maskSourceID(id string) string {
-	if len(id) != 20 {
-		return "not a PCBID"
-	}
-	return id[:4] + "…" + id[16:]
-}
-
-type cabinetView struct {
-	Client                         string
-	Game, Model, Cabinet, LastCall string
-	FirstSeen, LastSeen            time.Time
-	Ago                            string
-	Requests, Failures             uint64
-}
-
-func (s *Server) cabinetsPage(w http.ResponseWriter, r *http.Request, req request) {
-	var rows []cabinetView
-	now := s.now()
-	for _, c := range s.app.Status().Cabinets {
-		rows = append(rows, cabinetView{Client: c.Client, Game: gameName(c.Model), Model: c.Model, Cabinet: maskSourceID(c.SourceID),
-			LastCall: c.LastCall, FirstSeen: c.FirstSeen, LastSeen: c.LastSeen, Ago: duration(now.Sub(c.LastSeen)),
-			Requests: c.Requests, Failures: c.Failures})
-	}
-	s.render(w, http.StatusOK, "cabinets", s.signed(req, "Cabinets", "cabinets", rows))
 }
 
 // Remote clients.

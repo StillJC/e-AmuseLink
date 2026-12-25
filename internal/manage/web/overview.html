@@ -10,7 +10,7 @@
     <dt>Games are told to use</dt><dd data-field="servicesHost">{{.Status.ServicesHost}}</dd>
     <dt>Running for</dt><dd data-field="uptime">{{or .Status.Uptime "—"}}</dd>
     <dt>Requests / failed</dt><dd><span data-field="requests">{{.Status.Requests}}</span> / <span data-field="failures">{{.Status.Failures}}</span> <span class="hint">since e-AmuseLink started</span></dd>
-    <dt>Cabinets seen recently</dt><dd><a href="/cabinets" data-field="cabinets">{{.Status.Cabinets}}</a></dd>
+    <dt>Active cabinets</dt><dd><a href="/cabinets" data-field="cabinets">{{.Status.Cabinets}}</a></dd>
     <dt>Database schema version</dt><dd data-field="schema">{{.Status.Schema}}</dd>
   </dl>
   <div class="actions">

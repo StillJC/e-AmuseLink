@@ -150,3 +150,16 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
   .games, .grid2 { grid-template-columns: 1fr; }
   .filters select { min-width: 0; flex: 1 1 100%; }
 }
+
+/* Cabinets page. */
+.live { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: 0 0 1rem; color: var(--muted); }
+.live .stale { color: var(--warn); }
+div.stale { opacity: .55; }
+.generation h2 { margin-top: 0; }
+.seen { white-space: nowrap; font-weight: 600; }
+.seen::before { content: "●"; margin-right: .4rem; }
+.seen-active { color: var(--ok); }
+.seen-inactive { color: var(--muted); }
+.seen-inactive::before { content: "○"; }
+tr.inactive { color: var(--muted); }
+.generation td code { white-space: nowrap; }

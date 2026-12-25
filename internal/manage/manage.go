@@ -79,7 +79,7 @@ type Server struct {
 	log      *log.Logger
 	auth     *auth
 	pages    map[string]*template.Template
-	// Parts of pages that scripts load on their own: the Overview's gameplay section.
+	// Parts of pages that scripts load on their own: the Overview's gameplay section and the Cabinets page's list.
 	fragments *template.Template
 	gameplay  *gameplay.Service
 
@@ -387,6 +387,7 @@ func (s *Server) routes() http.Handler {
 
 	handle("GET /api/status", s.api(s.statusJSON))
 	handle("GET /api/gameplay", s.api(s.gameplaySummary))
+	handle("GET /api/cabinets", s.api(s.cabinetsPart))
 	handle("GET /api/logs", s.api(s.logsJSON))
 
 	handle("POST /service/start", s.action(s.startService))

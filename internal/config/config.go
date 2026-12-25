@@ -34,6 +34,8 @@ type Config struct {
 	Management struct {
 		Host string `yaml:"host"`
 		Port int    `yaml:"port"`
+		// Seconds after its last request that a cabinet is shown as inactive; CabinetInactiveAfter when not given.
+		CabinetInactiveAfter int `yaml:"cabinet_inactive_after"`
 	} `yaml:"management"`
 
 	// The listener for other computers: TLS, open only to clients holding a credential this server issued. Off
@@ -96,6 +98,7 @@ server:
 management:
   host: "127.0.0.1"
   port: 8081
+  # cabinet_inactive_after: 420 # Seconds without a request before the Cabinets page shows a cabinet as inactive
 
 database:
   driver: "sqlite"
@@ -120,6 +123,18 @@ static:
 const (
 	ManagementHost = "127.0.0.1"
 	ManagementPort = 8081
+)
+
+// CabinetInactiveAfter is management.cabinet_inactive_after when the configuration does not give it, in seconds.
+//
+// GuitarFreaks 11th Mix and DrumMania 10th Mix send pcbtracker.alive every 180 seconds from power-on, and services.get
+// every 300, in attract mode and during a game alike: that was the longest gap between requests in recorded sessions
+// of the games in ArcadeDuck. 420 seconds is two of those intervals and a minute, so one lost request does not show a
+// cabinet as inactive. The other games' intervals have not been measured.
+const (
+	CabinetInactiveAfter    = 420
+	minCabinetInactiveAfter = 60
+	maxCabinetInactiveAfter = 24 * 60 * 60
 )
 
 // Configuration files are small; a larger file is not one.
@@ -174,6 +189,9 @@ func Parse(data []byte) (*Config, error) {
 	if c.Management.Port == 0 {
 		c.Management.Port = ManagementPort
 	}
+	if c.Management.CabinetInactiveAfter == 0 {
+		c.Management.CabinetInactiveAfter = CabinetInactiveAfter
+	}
 	return &c, nil
 }
 
@@ -199,6 +217,10 @@ func (c *Config) Validate() (warnings []string, err error) {
 		bad("management.port %d: must be 1 to 65535", c.Management.Port)
 	} else if c.Management.Port == c.Server.Port && c.Management.Host == c.Server.Host {
 		bad("management.port %d: the game service uses that port; choose another", c.Management.Port)
+	}
+	if n := c.Management.CabinetInactiveAfter; n < minCabinetInactiveAfter || n > maxCabinetInactiveAfter {
+		bad("management.cabinet_inactive_after %d: must be %d to %d seconds", n, minCabinetInactiveAfter,
+			maxCabinetInactiveAfter)
 	}
 	if err := checkHost(c.Server.ServicesUrl, false); err != nil {
 		bad("server.services_host %q: %v", c.Server.ServicesUrl, err)

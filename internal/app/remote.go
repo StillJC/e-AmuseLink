@@ -154,6 +154,7 @@ func (a *App) openRegistry() (*remote.Registry, error) {
 			a.log.Printf("warning: remote: revocation of %s not saved: %v", strings.Join(ids, ", "), err)
 		}
 		a.registry = reg
+		a.setStatus(func(s *Status) { s.registry = reg }) // for Status, which must not wait for remoteMu
 	}
 	return a.registry, nil
 }

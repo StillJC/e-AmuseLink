@@ -85,6 +85,42 @@
     load();
   }
 
+  // Cabinets: the list every 3 seconds and on request, as an HTML fragment like the gameplay section. One request at
+  // a time; none while the page is not in view. When one fails, the page says so, and keeps trying.
+  var cabinets = document.getElementById("cabinets");
+  if (cabinets) {
+    var part = function (name) { return cabinets.querySelector("[data-field=" + name + "]"); };
+    var live = part("live"), shown = part("content"), loading = false, updated = new Date();
+    var say = function (text, stale) {
+      if (live.textContent !== text) { live.textContent = text; }
+      live.className = stale ? "stale" : "";
+      shown.className = stale ? "stale" : "";
+    };
+    var update = function () {
+      if (loading) { return; }
+      loading = true;
+      var abort = new AbortController();
+      var late = setTimeout(function () { abort.abort(); }, 8000);
+      fetch(cabinets.dataset.fragment, { credentials: "same-origin", cache: "no-store", signal: abort.signal }).then(function (r) {
+        if (r.status === 401) { location.href = "/login"; return null; }
+        if (!r.ok) { throw new Error(r.status); }
+        return r.text();
+      }).then(function (html) {
+        if (html === null) { return; }
+        shown.innerHTML = html;
+        updated = new Date();
+        say("Live: updates every 3 seconds.", false);
+      }).catch(function () {
+        say("Live updates are unavailable: e-AmuseLink is not answering. This is what it showed at " +
+          updated.toLocaleTimeString() + ". Trying again…", true);
+      }).then(function () { clearTimeout(late); loading = false; });
+    };
+    part("refresh").addEventListener("click", function (e) { e.preventDefault(); update(); });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) { update(); } });
+    setInterval(function () { if (!document.hidden) { update(); } }, 3000);
+    say("Live: updates every 3 seconds.", false);
+  }
+
   // Logs: newest lines in view, and refreshed every 5 seconds while "Refresh" is ticked.
   var log = document.getElementById("log");
   if (log) {

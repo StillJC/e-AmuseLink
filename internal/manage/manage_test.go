@@ -91,18 +91,24 @@ type env struct {
 
 func newEnv(t *testing.T, start bool) *env {
 	t.Helper()
+	return newEnvWith(t, start, "")
+}
+
+// newEnvWith adds text to the end of the configuration.
+func newEnvWith(t *testing.T, start bool, more string) *env {
+	t.Helper()
 	e := &env{t: t, dir: t.TempDir(), gamePort: freePort(t), console: &syncBuffer{}, clock: &clock{t: time.Now()}}
 	manPort := freePort(t)
 	text := strings.Replace(config.Default, "port: 8080", fmt.Sprintf("port: %d", e.gamePort), 1)
 	text = strings.Replace(text, "port: 8081", fmt.Sprintf("port: %d", manPort), 1)
-	if err := os.WriteFile(filepath.Join(e.dir, "config.yml"), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(e.dir, "config.yml"), []byte(text+more), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	schemas, err := database.LoadSchemas(os.DirFS(filepath.Join("..", "..")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.a, err = app.Open(app.Options{DataDir: e.dir, Schemas: schemas, CreateDatabase: true})
+	e.a, err = app.Open(app.Options{DataDir: e.dir, Schemas: schemas, CreateDatabase: true, Now: e.clock.now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +373,7 @@ func TestSignInIsRequired(t *testing.T) {
 			t.Errorf("GET %s: %d %s", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
-	for _, path := range []string{"/api/status", "/api/logs"} {
+	for _, path := range []string{"/api/status", "/api/logs", "/api/cabinets", "/api/gameplay"} {
 		if resp, _ := e.do("GET", path, nil, nil); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("GET %s: %d", path, resp.StatusCode)
 		}
@@ -456,7 +462,7 @@ func TestHostAndOriginChecks(t *testing.T) {
 	port := e.s.port
 	for _, host := range []string{"evil.example:" + port, "evil.example", "127.0.0.1", "127.0.0.1:1", "localhost",
 		"192.168.1.10:" + port, "[::1]:" + port} {
-		for _, path := range []string{"/login", "/static/app.js", "/api/status"} {
+		for _, path := range []string{"/login", "/static/app.js", "/api/status", "/api/cabinets"} {
 			resp, _ := e.do("GET", path, nil, map[string]string{"Host": host, "Cookie": c.cookie})
 			if resp.StatusCode != http.StatusMisdirectedRequest {
 				t.Errorf("Host %q, %s: %d", host, path, resp.StatusCode)
@@ -806,7 +812,7 @@ func TestCabinetsAreShownMasked(t *testing.T) {
 	}
 	resp.Body.Close()
 	_, page := c.get("/cabinets")
-	for _, want := range []string{"GuitarFreaks 9th Mix", "C39:J:A:A", "0140…070B", "services.get", "not a list of connections"} {
+	for _, want := range []string{"GuitarFreaks 9th Mix", "C39:J:A:A", "0140…070B", "services.get", "Local", "It is not a connection"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("lacks %q", want)
 		}
@@ -818,9 +824,14 @@ func TestCabinetsAreShownMasked(t *testing.T) {
 		t.Errorf("status: %s", body)
 	}
 	for model, want := range map[string]string{"C08:J:B:A": "GuitarFreaks 8th Mix Power-Up Version",
-		"C07:J:A:A": "DrumMania 7th Mix", "D40:J:A:A": "DrumMania 10th Mix", "Z99:J:A:A": "Not a game"} {
-		if got := gameName(model); !strings.HasPrefix(got, want) || (want == "DrumMania 7th Mix" && got != want) {
-			t.Errorf("%s: %s", model, got)
+		"C07:J:A:A": "DrumMania 7th Mix", "D40:J:A:A": "DrumMania 10th Mix"} {
+		if got := gameOfModel(model); got == nil || got.Title != want {
+			t.Errorf("%s: %+v", model, got)
+		}
+	}
+	for _, model := range []string{"Z99:J:A:A", "C08:J:C:A", "unrecognized model", "", "D39", "D39:J:A:A:x"} {
+		if got := gameOfModel(model); got != nil {
+			t.Errorf("%q: %s", model, got.Title)
 		}
 	}
 }

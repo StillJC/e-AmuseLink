@@ -66,9 +66,9 @@ wrote. Nor does e-AmuseLink carry a profile from one generation into another: ea
 ## The management page
 
 A page in your browser on this computer: overview, games, players, rankings, statistics, configuration, database
-backups and restore, cabinets seen, logs, and About. Sign in with the one-time link printed when e-AmuseLink starts (it
-works once, within five minutes; the sign-in page can print a new one). `--no-browser` prints the link without opening
-a browser. Sign out when others use this computer: browsers share a site's cookies across its ports.
+backups and restore, active and earlier cabinets, logs, and About. Sign in with the one-time link printed when
+e-AmuseLink starts (it works once, within five minutes; the sign-in page can print a new one). `--no-browser` prints
+the link without opening a browser. Sign out when others use this computer: browsers share a site's cookies across its ports.
 
 ## Without the management page
 

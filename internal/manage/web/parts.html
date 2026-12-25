@@ -24,3 +24,34 @@
 {{define "gamepick"}}<form method="get" class="filters gamepick"><label for="game">Game</label>
   <select id="game" name="game">{{range .Games}}<option value="{{.Key}}" {{if eq .Key $.Current}}selected{{end}}>{{.Title}}</option>{{end}}</select>
   <button type="submit" class="quiet">Show</button></form>{{end}}
+
+{{define "cabinets"}}
+<div class="tiles">
+  <div class="tile"><b>{{.Active}}</b><span>active cabinet{{if ne .Active 1}}s{{end}}</span></div>
+  <div class="tile"><b>{{.Inactive}}</b><span>inactive, seen earlier</span></div>
+  <div class="tile"><b>{{.Generations}}</b><span>active game generation{{if ne .Generations 1}}s{{end}}</span></div>
+</div>
+{{if not .Running}}<p class="hint warning">The game service is {{.State}}, so no cabinet is active. Cabinets seen earlier are listed as inactive.</p>{{end}}
+{{range .Groups}}<section class="card generation">
+  <h2>{{.Title}} <span class="hint inline">{{.Active}} active, {{.Inactive}} inactive</span></h2>
+  <div class="table"><table>
+    <thead><tr><th>Status</th><th>Game</th><th>Cabinet</th><th>Connection</th><th>Last seen</th><th>First seen</th><th class="n">Requests</th><th class="n">Failed</th></tr></thead>
+    <tbody>{{range .Cabinets}}
+      <tr{{if not .Active}} class="inactive"{{end}}><td><span class="seen {{if .Active}}seen-active{{else}}seen-inactive{{end}}">{{if .Active}}Active{{else}}Inactive{{end}}</span></td>{{template "cabinet" .}}</tr>{{end}}
+    </tbody></table></div>
+</section>{{else}}<section class="card"><p>No cabinet has sent a request since e-AmuseLink started.</p></section>{{end}}
+{{if .Other}}<section class="card generation">
+  <h2>Other requests <span class="hint inline">not counted as cabinets</span></h2>
+  <p class="hint">Requests for a model e-AmuseLink does not serve, or whose source ID is not in the form games use.</p>
+  <div class="table"><table>
+    <thead><tr><th>Game</th><th>Cabinet</th><th>Connection</th><th>Last seen</th><th>First seen</th><th class="n">Requests</th><th class="n">Failed</th></tr></thead>
+    <tbody>{{range .Other}}
+      <tr>{{template "cabinet" .}}</tr>{{end}}
+    </tbody></table></div>
+</section>{{end}}
+<p class="hint">As of {{clock .At}}.</p>
+{{end}}
+
+{{define "cabinet"}}<td>{{.Game}} <span class="hint"><code>{{.Model}}</code></span></td><td><code>{{.Masked}}</code></td>
+      <td>{{if .Client}}Remote: {{or .ClientName "name not known"}} <span class="hint"><code>{{.Client}}</code>{{with .ClientState}}{{if ne . "authorized"}} ({{.}}){{end}}{{end}}</span>{{else}}Local{{end}}</td>
+      <td>{{.Ago}} ago <span class="hint">{{with .LastCall}}<code>{{.}}</code>{{end}}</span></td><td>{{clock .FirstSeen}}</td><td class="n">{{num .Requests}}</td><td class="n">{{num .Failures}}</td>{{end}}

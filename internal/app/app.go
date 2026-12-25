@@ -52,6 +52,8 @@ type Options struct {
 	CreateDatabase bool
 	// Log messages also go here, such as to the console. nil for none.
 	Console io.Writer
+	// The clock that cabinets are observed by; nil for time.Now. Tests set it.
+	Now func() time.Time
 }
 
 // App is one server instance. Its methods are safe for concurrent use; Start, Stop, Backup, Restore, Check and Close
@@ -66,6 +68,7 @@ type App struct {
 	log      *log.Logger
 	logs     *logRing
 	cabinets *cabinetTracker
+	now      func() time.Time // see Options.Now
 
 	allowCreate bool
 
@@ -117,10 +120,13 @@ type Status struct {
 	LogError string
 	Requests uint64 // requests that reached the services since Open
 	Failures uint64 // of those, ones a service call failed in
-	// Cabinets recently seen in requests, most recent first. See Cabinet.
+	// Cabinets seen in requests since Open, most recent first, those no longer active included. See Cabinet.
 	Cabinets []Cabinet
-	Remote   RemoteStatus
-	remote   *remote.Server
+	// How long after its last request a cabinet is no longer active: management.cabinet_inactive_after at Open.
+	CabinetTimeout time.Duration
+	Remote         RemoteStatus
+	remote         *remote.Server
+	registry       *remote.Registry // the credentials list, once read
 }
 
 // Open takes ownership of the data folder: it makes it if needed, locks it, opens the log, and writes the default
@@ -147,6 +153,10 @@ func Open(opts Options) (*App, error) {
 		logOut = io.MultiWriter(opts.Console, logs, logFile)
 	}
 
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 	a := &App{
 		dir:      dir,
 		schemas:  opts.Schemas,
@@ -154,7 +164,8 @@ func Open(opts Options) (*App, error) {
 		logOut:   logOut,
 		log:      log.New(logOut, "", log.LstdFlags),
 		logs:     logs,
-		cabinets: newCabinetTracker(),
+		cabinets: newCabinetTracker(now),
+		now:      now,
 	}
 	a.status = Status{State: Stopped, Version: BuildVersion(), DataDir: dir.Path, OpenedAt: time.Now()}
 	logFile.ReportErrors(func(err error) {
@@ -179,10 +190,12 @@ func Open(opts Options) (*App, error) {
 	a.allowCreate = created || opts.CreateDatabase
 
 	// Checked now so that a bad configuration is reported before anything else happens.
-	if _, _, _, err := a.loadConfig(); err != nil {
+	cfg, _, _, err := a.loadConfig()
+	if err != nil {
 		a.release()
 		return nil, err
 	}
+	a.status.CabinetTimeout = time.Duration(cfg.Management.CabinetInactiveAfter) * time.Second
 
 	a.log.Printf("e-AmuseLink %s, data folder %s", a.status.Version, dir.Path)
 	for _, w := range datadir.PrivacyWarnings(dir.Path) {
@@ -252,6 +265,11 @@ func (a *App) Status() Status {
 	s.Requests = a.cabinets.requests.Load()
 	s.Failures = a.cabinets.failures.Load()
 	s.Cabinets = a.cabinets.snapshot()
+	// After the snapshot, so that no request recorded in it, not even one that was in progress when its credential was
+	// revoked, can make a cabinet active once Revoke has returned. Not holding statusMu, as the list may be being saved.
+	now := a.now()
+	setClients(s.Cabinets, s.registry, now)
+	markActive(s.Cabinets, s.State == Running, s.StartedAt, now, s.CabinetTimeout)
 	if s.remote != nil {
 		st := s.remote.Stats()
 		s.Remote.HandshakeFailures, s.Remote.NotAuthorized = st.HandshakeFailures, st.NotAuthorized
@@ -356,7 +374,7 @@ func (a *App) start(ctx context.Context) error {
 		s.ServicesHost = cfg.Server.ServicesUrl
 		s.Database = dbPath
 		s.SchemaVersion = database.CurrentVersion
-		s.StartedAt = time.Now()
+		s.StartedAt = a.now()
 		s.ConfigDigest = configDigest
 		s.ended = end
 		s.Remote = rstatus

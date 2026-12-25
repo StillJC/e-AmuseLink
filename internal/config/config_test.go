@@ -300,3 +300,36 @@ func TestRemoteSection(t *testing.T) {
 		t.Fatalf("disabled section checked: %v", err)
 	}
 }
+
+func TestCabinetInactiveAfter(t *testing.T) {
+	const line = "  # cabinet_inactive_after: 420"
+	for value, want := range map[string]int{"": 420, "0": 420, "60": 60, "86400": 86400, "59": -1, "86401": -1, "-1": -1} {
+		text := Default
+		if value != "" {
+			text = strings.Replace(Default, line, "  cabinet_inactive_after: "+value, 1)
+		}
+		c, err := load(t, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Validate()
+		if want < 0 {
+			if err == nil || !strings.Contains(err.Error(), "management.cabinet_inactive_after") {
+				t.Errorf("%s: %v", value, err)
+			}
+		} else if err != nil || c.Management.CabinetInactiveAfter != want {
+			t.Errorf("%q: %d %v", value, c.Management.CabinetInactiveAfter, err)
+		}
+	}
+	// Editing other settings keeps it.
+	data := []byte(strings.Replace(Default, line, "  cabinet_inactive_after: 900", 1))
+	s := settingsOf(t, data)
+	s.ManagementPort = 9001
+	out, err := Edit(data, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Parse(out); err != nil || c.Management.CabinetInactiveAfter != 900 || c.Management.Port != 9001 {
+		t.Fatalf("after an edit: %+v %v", c, err)
+	}
+}

@@ -9,11 +9,17 @@ import (
 
 	"github.com/StillJC/e-AmuseLink/internal/logsafe"
 	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/remote"
 )
 
 // Cabinet is a cabinet recently seen in requests. Model and SourceID are what the cabinet sent: the original protocol
 // authenticates neither, so two cabinets reporting the same source ID are one entry, and seeing a cabinet says
 // nothing about whether it is still connected.
+//
+// Active is an inference, made when Status is called: the game service runs, the cabinet sent a request since it last
+// started and within the inactivity time (Status.CabinetTimeout), and the remote client it came through, if any, is
+// still authorized. The protocol has no connection to watch and no message for switching off, so a cabinet switched
+// off stays active until that time has passed.
 //
 // Only values in their protocol form are kept, so a request cannot make the tracker hold arbitrary text: Model is
 // the first four fields of the model string when they have the form of one (see logsafe.Model), and SourceID is
@@ -32,12 +38,24 @@ type Cabinet struct {
 	LastCall  string
 	Requests  uint64
 	Failures  uint64
+
+	// Set by Status. ClientName and ClientState are the registered name and the state (remote.Client.State) of the
+	// credential Client, "" when it is not in the credentials list.
+	ClientName  string
+	ClientState string
+	Active      bool
 }
 
 var pcbid = regexp.MustCompile(`^[0-9A-F]{20}$`)
 
-// At most this many cabinets are remembered; the one seen longest ago is forgotten first. Nothing is stored on disk.
-const maxCabinets = 64
+// At most MaxCabinets are remembered, and at most MaxSourceCabinets that came the same way: from this computer, or
+// with one remote client credential. To make room, the one seen longest ago is forgotten, of the same source when that
+// source is full and otherwise of all. A source sending made-up identities can therefore push out its own cabinets,
+// but not on its own everyone else's. A cabinet forgotten and seen again is a new entry. Nothing is stored on disk.
+const (
+	MaxCabinets       = 256
+	MaxSourceCabinets = 64
+)
 
 type cabinetTracker struct {
 	mu       sync.Mutex
@@ -47,8 +65,8 @@ type cabinetTracker struct {
 	now      func() time.Time
 }
 
-func newCabinetTracker() *cabinetTracker {
-	return &cabinetTracker{cabinets: map[string]*Cabinet{}, now: time.Now}
+func newCabinetTracker(now func() time.Time) *cabinetTracker {
+	return &cabinetTracker{cabinets: map[string]*Cabinet{}, now: now}
 }
 
 func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, client string, call string, ok bool) {
@@ -57,7 +75,6 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 		t.failures.Add(1)
 	}
 
-	now := t.now()
 	modelLabel := logsafe.Model(string(model))
 	if !pcbid.MatchString(srcid) {
 		srcid = ""
@@ -66,18 +83,11 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now() // holding mu, so that LastSeen never goes back
 
 	c, found := t.cabinets[key]
 	if !found {
-		if len(t.cabinets) >= maxCabinets {
-			var oldest string
-			for k, v := range t.cabinets {
-				if oldest == "" || v.LastSeen.Before(t.cabinets[oldest].LastSeen) {
-					oldest = k
-				}
-			}
-			delete(t.cabinets, oldest)
-		}
+		t.makeRoom(client)
 		c = &Cabinet{Client: client, Model: modelLabel, SourceID: srcid, FirstSeen: now}
 		t.cabinets[key] = c
 	}
@@ -86,6 +96,62 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 	c.Requests++
 	if !ok {
 		c.Failures++
+	}
+}
+
+// makeRoom forgets a cabinet if one more from client would exceed a limit. Called holding mu.
+func (t *cabinetTracker) makeRoom(client string) {
+	fromClient := 0
+	for _, c := range t.cabinets {
+		if c.Client == client {
+			fromClient++
+		}
+	}
+	sourceFull := fromClient >= MaxSourceCabinets
+	if !sourceFull && len(t.cabinets) < MaxCabinets {
+		return
+	}
+	oldest := ""
+	for k, c := range t.cabinets {
+		if sourceFull && c.Client != client {
+			continue
+		}
+		// Of cabinets last seen at the same moment, the first by key, so that the choice never depends on map order.
+		if o := t.cabinets[oldest]; o == nil || c.LastSeen.Before(o.LastSeen) || c.LastSeen.Equal(o.LastSeen) && k < oldest {
+			oldest = k
+		}
+	}
+	delete(t.cabinets, oldest)
+}
+
+// setClients sets the name and state of the remote clients cabinets came through, as the credentials list has them
+// now. The list is the one the remote listener authorizes requests by; reading it here touches no file.
+func setClients(cabinets []Cabinet, registry *remote.Registry, now time.Time) {
+	var clients map[string]remote.Client
+	for i := range cabinets {
+		c := &cabinets[i]
+		if c.Client == "" || registry == nil {
+			continue
+		}
+		if clients == nil {
+			clients = map[string]remote.Client{}
+			for _, rc := range registry.List() {
+				clients[rc.ID] = rc
+			}
+		}
+		if rc, ok := clients[c.Client]; ok {
+			c.ClientName, c.ClientState = rc.Name, rc.State(now)
+		}
+	}
+}
+
+// markActive sets Active in cabinets, for a game service last started at started. See Cabinet. Called after
+// setClients.
+func markActive(cabinets []Cabinet, running bool, started, now time.Time, timeout time.Duration) {
+	for i := range cabinets {
+		c := &cabinets[i]
+		c.Active = running && c.SourceID != "" && !c.LastSeen.Before(started) && now.Sub(c.LastSeen) < timeout &&
+			(c.Client == "" || c.ClientState == "authorized")
 	}
 }
 
