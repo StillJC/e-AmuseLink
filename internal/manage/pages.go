@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -110,6 +111,7 @@ type view struct {
 	Title   string
 	Nav     string // the navigation entry to mark, "" for none
 	Signed  bool
+	SignOut bool // whether there is a session to sign out of
 	CSRF    string
 	Flash   []flash
 	Version string
@@ -120,6 +122,7 @@ type view struct {
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, v view) {
 	v.Version = s.app.Status().Version
+	v.SignOut = v.Signed && s.signIn
 	if v.Signed {
 		if ids, err := s.app.RemoteUnsaved(); err != nil {
 			v.Unsaved = ids
@@ -192,7 +195,7 @@ var loginNotes = map[string]string{
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.auth.use(s.sessionID(r)); ok {
+	if _, ok := s.auth.check(s.sessionID(r)); ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -277,14 +280,29 @@ var stateText = map[app.State]string{
 	app.Failed:   "Failed",
 }
 
+// listening and advertised describe the game service's addresses; local and lan are "" unless it is on the LAN.
+func listening(address, local string) string {
+	if local == "" {
+		return address
+	}
+	return address + " (local network), " + local + " (this computer)"
+}
+
+func advertised(host, lan string) string {
+	if lan == "" {
+		return host
+	}
+	return lan + " (local network), " + host + " (this computer)"
+}
+
 func (s *Server) status() statusView {
 	st := s.app.Status()
 	busy, _ := s.operation.Load().(string)
 	v := statusView{
 		State:        string(st.State),
 		StateText:    stateText[st.State],
-		Address:      st.Address,
-		ServicesHost: st.ServicesHost,
+		Address:      listening(st.Address, st.LocalAddress),
+		ServicesHost: advertised(st.ServicesHost, st.LANServicesHost),
 		Requests:     itoa(st.Requests),
 		Failures:     itoa(st.Failures),
 		Cabinets:     strconv.Itoa(activeCabinets(st.Cabinets)),
@@ -295,8 +313,12 @@ func (s *Server) status() statusView {
 	if st.State != app.Running {
 		v.ServicesHost = ""
 		if cfgErr == nil {
-			v.Address = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Settings.Port)) + " (when started)"
-			v.ServicesHost = cfg.Settings.ServicesHost
+			port, local, lan := strconv.Itoa(cfg.Settings.Port), "", ""
+			if cfg.LAN {
+				local, lan = net.JoinHostPort("127.0.0.1", port), cfg.LANServices
+			}
+			v.Address = listening(net.JoinHostPort(cfg.Host, port), local) + " (when started)"
+			v.ServicesHost = advertised(cfg.Settings.ServicesHost, lan)
 		}
 	}
 	if st.State == app.Running {
@@ -330,6 +352,10 @@ func (s *Server) status() statusView {
 	}
 	if cfgErr != nil {
 		v.Warnings = append(v.Warnings, "config.yml cannot be used: "+cfgErr.Error())
+	} else if cfg.SignIn != s.signIn {
+		if st.LastError != app.ErrFullRestart.Error() { // or it is said above
+			v.Warnings = append(v.Warnings, app.ErrFullRestart.Error()+".")
+		}
 	} else if st.State == app.Running && st.ConfigDigest != "" && cfg.Digest != st.ConfigDigest {
 		v.Warnings = append(v.Warnings, "config.yml has changed since the game service started. Restart the game "+
 			"service to use the new settings.")
@@ -432,6 +458,11 @@ func stopFailure(err error) string {
 func (s *Server) restartService(w http.ResponseWriter, r *http.Request, req request) string {
 	id := req.session
 	ok := s.run("restarting the game service", func() {
+		// Not stopped for a configuration it could not start with.
+		if cfg, err := s.app.Config(); err == nil && cfg.SignIn != s.signIn {
+			s.auth.addFlash(id, flash{"error", "Nothing was restarted: " + app.ErrFullRestart.Error() + "."})
+			return
+		}
 		if s.stop(r, id) {
 			s.start(r, id)
 		}
@@ -480,13 +511,16 @@ func (s *Server) shutdownApp(w http.ResponseWriter, r *http.Request, req request
 // Configuration.
 
 type configForm struct {
-	Host, Port, ServicesHost, Keepalive, ShopServer, ManagementPort string
+	Host, Port, ServicesHost, LANServices, Keepalive, ShopServer, ManagementPort string
 }
+
+type hostOption struct{ Value, Label string }
 
 type configData struct {
 	Form         configForm
 	Digest       string
-	Host         string
+	Hosts        []hostOption
+	Automatic    string // what games on the LAN are told with the form's saved settings, "" when not on the LAN
 	DatabaseFile string
 	Management   string // the address the running page is on
 	Errors       []string
@@ -498,6 +532,7 @@ func formOf(c config.Settings) configForm {
 		Host:           c.Host,
 		Port:           strconv.Itoa(c.Port),
 		ServicesHost:   c.ServicesHost,
+		LANServices:    c.LANServices,
 		Keepalive:      c.Keepalive,
 		ShopServer:     c.ShopServer,
 		ManagementPort: strconv.Itoa(c.ManagementPort),
@@ -509,11 +544,28 @@ func (s *Server) configData(form *configForm) (configData, error) {
 	if err != nil {
 		return configData{}, err
 	}
-	d := configData{Form: formOf(c.Settings), Digest: c.Digest, Host: c.Host, DatabaseFile: c.DatabaseFile,
+	d := configData{Form: formOf(c.Settings), Digest: c.Digest, DatabaseFile: c.DatabaseFile,
 		Management: s.Address(), Running: s.app.Status().State == app.Running}
 	if form != nil {
 		d.Form = *form
 	}
+	if c.LAN {
+		d.Automatic = c.LANServices
+	}
+	d.Hosts = append(d.Hosts, hostOption{config.ManagementHost, "127.0.0.1: this computer only"})
+	for _, a := range app.LANAddresses() {
+		d.Hosts = append(d.Hosts, hostOption{a.Address, a.Address + ": local network (" + a.Interface + ")"})
+	}
+	for _, h := range d.Hosts {
+		if h.Value == d.Form.Host {
+			return d, nil
+		}
+	}
+	label := d.Form.Host
+	if a, err := netip.ParseAddr(d.Form.Host); err == nil && a.IsPrivate() {
+		label += ": not an address of this computer now"
+	}
+	d.Hosts = append(d.Hosts, hostOption{d.Form.Host, label})
 	return d, nil
 }
 
@@ -534,9 +586,13 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, req request)
 		Host:           strings.TrimSpace(r.PostForm.Get("host")),
 		Port:           strings.TrimSpace(r.PostForm.Get("port")),
 		ServicesHost:   strings.TrimSpace(r.PostForm.Get("services_host")),
+		LANServices:    strings.TrimSpace(r.PostForm.Get("lan_services_host")),
 		Keepalive:      strings.TrimSpace(r.PostForm.Get("keepalive")),
 		ShopServer:     strings.TrimSpace(r.PostForm.Get("shop_server")),
 		ManagementPort: strings.TrimSpace(r.PostForm.Get("management_port")),
+	}
+	if other := strings.TrimSpace(r.PostForm.Get("host_other")); other != "" {
+		f.Host = other
 	}
 	var problems []string
 	number := func(label, text string) int {
@@ -550,6 +606,7 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, req request)
 		Host:           f.Host,
 		Port:           number("Game service port", f.Port),
 		ServicesHost:   f.ServicesHost,
+		LANServices:    f.LANServices,
 		Keepalive:      f.Keepalive,
 		ShopServer:     f.ShopServer,
 		ManagementPort: number("Management page port", f.ManagementPort),
@@ -604,11 +661,26 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request, req request)
 			break
 		}
 	}
-	if len(changed) > 1 || changed[0] != "management.port" {
+	if c, err := s.app.Config(); err == nil && c.SignIn != s.signIn {
+		note += " Shut e-AmuseLink down and start it again to use the file's settings."
+	} else if len(changed) > 1 || changed[0] != "management.port" {
 		if s.app.Status().State == app.Running {
 			note += " Restart the game service to use the game settings."
 		} else {
 			note += " The game settings are used when the game service starts."
+		}
+	}
+	if c, err := s.app.Config(); err == nil && c.LAN {
+		here := false
+		for _, a := range app.LANAddresses() {
+			here = here || a.Address == c.Host
+		}
+		if !here {
+			s.auth.addFlash(id, flash{"error", c.Host + " is not an address of this computer now. The game service " +
+				"cannot start until it is, or until another address is chosen."})
+		}
+		if c.Settings.Port != 80 {
+			note += " Original cabinets first connect to port 80; for them, use that port."
 		}
 	}
 	s.auth.addFlash(id, flash{"ok", note})

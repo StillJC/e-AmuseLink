@@ -7,9 +7,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -21,6 +21,8 @@ type Config struct {
 		Port int    `yaml:"port"`
 
 		ServicesUrl string `yaml:"services_host"`
+		// When set, what games that connect over the LAN are told instead; see Advertised.
+		LANServicesHost string `yaml:"lan_services_host"`
 
 		// Kept so that existing configuration files still load. Request and response payload capture was removed;
 		// see Validate.
@@ -36,6 +38,8 @@ type Config struct {
 		Port int    `yaml:"port"`
 		// Seconds after its last request that a cabinet is shown as inactive; CabinetInactiveAfter when not given.
 		CabinetInactiveAfter int `yaml:"cabinet_inactive_after"`
+		// Whether the page needs signing in to with an access link; see SignInRequired.
+		SignIn *bool `yaml:"sign_in"`
 	} `yaml:"management"`
 
 	// The listener for other computers: TLS, open only to clients holding a credential this server issued. Off
@@ -68,14 +72,74 @@ type Config struct {
 	} `yaml:"static"`
 }
 
-func (c *Config) MakeUrl(path string) string {
-	u, err := url.JoinPath(fmt.Sprintf("http://%s", c.Server.ServicesUrl), path)
+// ArcadeDuck's virtual network: what the default configuration gives games. The addresses mean something only inside
+// the emulator, which answers for them itself, so they are not given to games that connect over the LAN.
+const (
+	EmulatorServicesHost = "192.168.50.1"
+	EmulatorKeepalive    = "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"
+)
 
-	if err != nil {
-		return path
+// The keepalive for games on the LAN when the configuration has the emulator's: the cabinet itself, as in eamold's own
+// services. On a real network EmulatorKeepalive would have a cabinet ping an address on the Internet, and this server's
+// own address would need its firewall to let pings in. No ntp entry: with none, the games in ArcadeDuck ran as usual.
+const lanKeepalive = "pa=127.0.0.1&ga=127.0.0.1&ping=ping://127.0.0.1"
+
+// LAN reports whether the game service listens on an address of the local network (server.host). It then also listens
+// on 127.0.0.1, at the same port, for emulators on this computer.
+func (c *Config) LAN() bool {
+	a, err := netip.ParseAddr(c.Server.Host)
+	return err == nil && !a.IsLoopback()
+}
+
+// SignInRequired reports whether the management page asks for an access link: as management.sign_in says or, when it
+// is not given, only with remote connections enabled.
+func (c *Config) SignInRequired() bool {
+	if c.Management.SignIn != nil {
+		return *c.Management.SignIn
 	}
+	return c.Remote.Enabled
+}
 
-	return u
+// Advertised is what games are told of addresses.
+type Advertised struct {
+	Services   string // the host, with a port unless it is 80, of every service in services.get
+	Keepalive  string // "" for each game's own
+	ShopServer string // ee'mall's, an address without a port
+}
+
+// Advertised returns what games that connect over the LAN are told, or all others: those on this computer and those of
+// remote clients, which reach the server through an emulator's virtual network. For the others it is what the
+// configuration says. For the LAN, the services' address is, first to last:
+//   - server.lan_services_host, when it is given;
+//   - server.services_host, when it is not the emulator's: the operator chose it;
+//   - the address and port the game service listens on.
+//
+// The keepalive and the shop server are as configured, unless they are still the emulator's: then they are replaced by
+// ones that work on a real network. With lan_services_host set to the emulator's address, what connects has a virtual
+// network like the emulator's, where they work, and they are not replaced.
+func (c *Config) Advertised(lan bool) Advertised {
+	a := Advertised{c.Server.ServicesUrl, c.Server.Keepalive, c.EemallShopServer.ServerAddress}
+	if !lan {
+		return a
+	}
+	if c.Server.LANServicesHost != "" {
+		a.Services = c.Server.LANServicesHost
+	} else if a.Services == EmulatorServicesHost {
+		a.Services = c.Server.Host
+		if c.Server.Port != 80 {
+			a.Services = net.JoinHostPort(c.Server.Host, strconv.Itoa(c.Server.Port))
+		}
+	}
+	if c.Server.LANServicesHost == EmulatorServicesHost {
+		return a
+	}
+	if a.Keepalive == EmulatorKeepalive {
+		a.Keepalive = lanKeepalive
+	}
+	if a.ShopServer == EmulatorServicesHost {
+		a.ShopServer = c.Server.Host
+	}
+	return a
 }
 
 // The configuration written on first run. It matches the ArcadeDuck emulator's System 573 network unit: the
@@ -83,22 +147,29 @@ func (c *Config) MakeUrl(path string) string {
 // [ArcadeSystem573] NetworkUnitServer, 127.0.0.1:8080 by default.
 const Default = `# e-AmuseLink configuration.
 #
-# The original e-AMUSEMENT protocol has no usable authentication, so the game service listens on this
-# computer only: an IPv4 loopback address, 127.0.0.1 to 127.255.255.254. Other addresses are refused.
+# By default the game service listens on this computer only. For cabinets and emulators on your local network,
+# set host to this computer's address there, on the Configuration page or here: a private IPv4 address
+# (10.x.x.x, 172.16.x.x to 172.31.x.x, 192.168.x.x). Games that connect there are then told that address, not
+# the emulator addresses below, and programs on this computer still connect to 127.0.0.1. The original protocol
+# has no usable authentication: use it on a network you trust and never forward it from the Internet. See
+# docs/LAN.md; original cabinets need port 80.
 server:
   host: "127.0.0.1"
   port: 8080 # ArcadeDuck: [ArcadeSystem573] NetworkUnitServer = 127.0.0.1:8080
   services_host: "192.168.50.1" # The address the emulated cabinet reaches this server at
+  # lan_services_host: "" # Only if games on the LAN need another address than host and port
   logging: false # No longer used: request and response payloads are never written to disk
   # The game's own NETWORK CHECK addresses. ArcadeDuck answers them on its virtual LAN and never sends
   # traffic to them: the router always, the other two only while this server accepts connections.
   keepalive: "pa=192.168.0.1&ga=133.221.3.1&ping=ping://10.2.1.10"
 
-# The management page in your browser. Like the game service, it is on this computer only.
+# The management page in your browser. It is on this computer only, always, and open to anyone using it.
 management:
   host: "127.0.0.1"
   port: 8081
   # cabinet_inactive_after: 420 # Seconds without a request before the Cabinets page shows a cabinet as inactive
+  # sign_in: true # Ask for the access link shown at start. Without this line, only with remote connections enabled.
+  # Changing sign_in, or remote.enabled without it, needs e-AmuseLink itself to be shut down and started again
 
 database:
   driver: "sqlite"
@@ -215,8 +286,8 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if c.Management.Port < 1 || c.Management.Port > 65535 {
 		bad("management.port %d: must be 1 to 65535", c.Management.Port)
-	} else if c.Management.Port == c.Server.Port && c.Management.Host == c.Server.Host {
-		bad("management.port %d: the game service uses that port; choose another", c.Management.Port)
+	} else if c.Management.Port == c.Server.Port && (c.Management.Host == c.Server.Host || c.LAN()) {
+		bad("management.port %d: the game service uses that port on this computer; choose another", c.Management.Port)
 	}
 	if n := c.Management.CabinetInactiveAfter; n < minCabinetInactiveAfter || n > maxCabinetInactiveAfter {
 		bad("management.cabinet_inactive_after %d: must be %d to %d seconds", n, minCabinetInactiveAfter,
@@ -224,6 +295,9 @@ func (c *Config) Validate() (warnings []string, err error) {
 	}
 	if err := checkHost(c.Server.ServicesUrl, false); err != nil {
 		bad("server.services_host %q: %v", c.Server.ServicesUrl, err)
+	}
+	if err := checkHost(c.Server.LANServicesHost, true); err != nil {
+		bad("server.lan_services_host %q: %v", c.Server.LANServicesHost, err)
 	}
 	if len(c.Server.Keepalive) > 512 || hasControl(c.Server.Keepalive) {
 		bad("server.keepalive: must be at most 512 printable characters")
@@ -266,16 +340,18 @@ func (c *Config) Validate() (warnings []string, err error) {
 	return warnings, nil
 }
 
-// CheckServerHost accepts the addresses the game service may listen on: an IPv4 loopback address (127.0.0.0/8) in
-// its usual dotted form, other than the range's network and broadcast addresses. The original game protocol has no
-// usable authentication, so nothing else is accepted until the game service can be offered securely. Whether an
-// address other than 127.0.0.1 can be used depends on the system: Windows and Linux answer on the whole range, while
-// macOS has only 127.0.0.1 unless more are added to lo0. The game service then reports that it cannot listen.
+// CheckServerHost accepts the addresses the game service may listen on, in their usual dotted form: an IPv4 loopback
+// address (127.0.0.0/8) other than the range's network and broadcast addresses, or a private IPv4 address (RFC 1918),
+// which the operator chose as this computer's on a local network. The original game protocol has no usable
+// authentication, so an address that means every interface, or a public one, is refused. Whether the address can be
+// used is known when the game service starts: a private one must be this computer's, and of the loopback range macOS
+// has only 127.0.0.1 unless more are added to lo0.
 func CheckServerHost(host string) error {
 	a, err := netip.ParseAddr(host)
-	if err != nil || !a.Is4() || !a.IsLoopback() || a.String() != host {
-		return errors.New("only an IPv4 loopback address from 127.0.0.1 to 127.255.255.254, such as 127.0.0.1, is " +
-			"allowed; the original game protocol is not safe to offer to other machines")
+	if err != nil || !a.Is4() || !a.IsLoopback() && !a.IsPrivate() || a.String() != host {
+		return errors.New("must be 127.0.0.1 (or another address from 127.0.0.1 to 127.255.255.254) for this computer " +
+			"only, or this computer's private IPv4 address on your local network (10.x.x.x, 172.16.x.x to 172.31.x.x " +
+			"or 192.168.x.x); the original game protocol is not safe to offer anywhere else")
 	}
 	if b := a.As4(); b == [4]byte{127, 0, 0, 0} || b == [4]byte{127, 255, 255, 255} {
 		return errors.New("127.0.0.0 and 127.255.255.255 are not host addresses; use one such as 127.0.0.1")

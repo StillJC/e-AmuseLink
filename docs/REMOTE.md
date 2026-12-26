@@ -5,8 +5,8 @@ on your network, or many players on a dedicated server. Each connection uses TLS
 **credential** issued by your server are accepted. Players connecting remotely do not run e-AmuseLink themselves;
 their client program connects to your server directly.
 
-This is off by default. Without a `remote` section in `config.yml`, e-AmuseLink accepts connections from this computer
-only, exactly as before.
+This is off by default, and is not needed for cabinets and emulators on your own local network: those connect to the
+game service directly, without credentials (see [LAN.md](LAN.md)). The two are independent and can be used together.
 
 What it is and is not:
 
@@ -56,10 +56,11 @@ is the server the credential was issued by. Only then is the game protocol carri
 
    `host` must be an IP address, written explicitly. `port` must differ from the game service's and the management
    page's. `names` lists 1 to 16 host names or IP addresses; a client must connect using one of them.
-3. Start (or restart) e-AmuseLink. On the first start it makes the authority and the server's certificate, and logs
-   `remote connections accepted on …`. If the remote listener cannot start (the port is in use, the credentials list
-   is damaged), the game service does not start either, and the reason is shown: e-AmuseLink never runs with remote
-   connections half working.
+3. Start e-AmuseLink, or shut it down and start it again: restarting only the game service from the page is refused
+   when enabling remote connections also turns on the page's sign-in (see "Managing a remote server"). On the first
+   start it makes the authority and the server's certificate, and logs `remote connections accepted on …`. If the
+   remote listener cannot start (the port is in use, the credentials list is damaged), the game service does not start
+   either, and the reason is shown: e-AmuseLink never runs with remote connections half working.
 
 Changing `names` takes effect at the next start: the server's certificate is reissued automatically. Clients need
 nothing new, because they trust the authority, not the server's certificate.
@@ -234,12 +235,12 @@ are served as before.
 A file named in a file list (`filelist`) is bound at start to the file it resolved to. Each request checks that the
 configured path still resolves to that same file and that it is not one of e-AmuseLink's own; a link or junction
 changed after start, or a private file put in its place, answers 404 until the next start. A URL path listed more
-than once serves its last valid entry, on both listeners, and the log says so. A URL path containing `:` or `*` is
+than once serves its last valid entry, on every listener, and the log says so. A URL path containing `:` or `*` is
 not served.
 
 Remote clients get only the game requests (`POST /` and `/services`) and the files named in file lists, at their
 exact paths. A folder exposed whole (`expose_folders: true` with a folder that has no `filelist`) is served to this
-computer only, never remotely.
+computer only, over `127.0.0.1`: never to remote clients, and never to the local network ([LAN.md](LAN.md)).
 
 Update files are matched by where they are and what they are called, not by their contents: a copy of private data
 under another name in an update folder is served like any update file. Keep update files in their own folder.
@@ -262,9 +263,13 @@ The management page listens on 127.0.0.1 of the server only. To use it from anot
 ssh -L 8081:127.0.0.1:8081 you@your-server
 ```
 
-Then open the access link the server printed (or start e-AmuseLink on the server with `--no-browser` and copy the
-link) in your own browser as `http://127.0.0.1:8081/login#…`. The tunnel encrypts and authenticates the connection;
-nothing about the management page is exposed to the network.
+With remote connections enabled, the page asks for signing in (`management.sign_in: false` turns that off, and `true`
+keeps it when remote connections are disabled). That is decided when e-AmuseLink starts. If `config.yml` is then
+changed so that signing in is needed, or no longer needed, the game service keeps running as it is, the Overview says
+so, and nothing is started or restarted with the new file until e-AmuseLink itself is shut down and started again.
+Open the access link the server printed (or start e-AmuseLink on the server with `--no-browser` and copy the link) in
+your own browser as `http://127.0.0.1:8081/login#…`. The tunnel encrypts and authenticates the connection; nothing
+about the management page is exposed to the network.
 
 ## Running a dedicated server
 
@@ -279,7 +284,9 @@ protocol and the same steps. There is no built-in or privileged "official" serve
 ## Original cabinets
 
 Original System 573 cabinets speak only the original plain-HTTP protocol, which has no usable authentication. They
-are not connected to the remote listener, and e-AmuseLink does not offer the original protocol to the network. A
+cannot use the remote listener. On a trusted local network they connect to the game service itself, at the server's
+local network address ([LAN.md](LAN.md); not yet tested with a cabinet). They are told addresses there that remote
+clients are not: a remote client's cabinet is always told `server.services_host`. For a cabinet somewhere else, a
 future option is a separate, trusted gateway on the cabinet's own network segment: a small device that receives the
 cabinet's plain requests on an isolated link and forwards them over this TLS listener with its own credential. That
 gateway is not part of e-AmuseLink and has not been built or tested.

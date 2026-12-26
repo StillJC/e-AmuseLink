@@ -101,18 +101,16 @@ func TestManagedRunWithoutABrowser(t *testing.T) {
 		t.Fatalf("game service %s", a.Status().State)
 	}
 
-	// Sign in with the printed link and shut down from the page.
-	m := regexp.MustCompile(`/login#([A-Za-z0-9_-]+)`).FindStringSubmatch(out.String())
-	if m == nil {
-		t.Fatalf("no access link: %s", out)
+	// The printed address opens the page as it is, with no link or code, and the page can shut e-AmuseLink down.
+	if strings.Contains(out.String(), "/login") {
+		t.Fatalf("an access link was printed: %s", out)
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", manPort)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	post := func(path string, form url.Values, cookie string) *http.Response {
+	post := func(path string, form url.Values) *http.Response {
 		req, _ := http.NewRequest("POST", base+path, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", base)
-		req.Header.Set("Cookie", cookie)
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -121,10 +119,7 @@ func TestManagedRunWithoutABrowser(t *testing.T) {
 		resp.Body.Close()
 		return resp
 	}
-	resp := post("/login", url.Values{"code": {m[1]}}, "")
-	cookie := resp.Cookies()[0]
 	req, _ := http.NewRequest("GET", base+"/", nil)
-	req.AddCookie(cookie)
 	page, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +131,7 @@ func TestManagedRunWithoutABrowser(t *testing.T) {
 		t.Fatalf("overview: %s", body)
 	}
 
-	post("/shutdown", url.Values{"csrf": {string(csrf[1])}, "confirm": {"shutdown"}}, cookie.Name+"="+cookie.Value)
+	post("/shutdown", url.Values{"csrf": {string(csrf[1])}, "confirm": {"shutdown"}})
 	select {
 	case code := <-done:
 		if code != 0 {

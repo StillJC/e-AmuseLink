@@ -94,6 +94,14 @@ func newEnv(t *testing.T, start bool) *env {
 	return newEnvWith(t, start, "")
 }
 
+const withSignIn = "with sign-in"
+
+// newSignInEnv is newEnv with management.sign_in set.
+func newSignInEnv(t *testing.T, start bool) *env {
+	t.Helper()
+	return newEnvWith(t, start, withSignIn)
+}
+
 // newEnvWith adds text to the end of the configuration.
 func newEnvWith(t *testing.T, start bool, more string) *env {
 	t.Helper()
@@ -101,9 +109,37 @@ func newEnvWith(t *testing.T, start bool, more string) *env {
 	manPort := freePort(t)
 	text := strings.Replace(config.Default, "port: 8080", fmt.Sprintf("port: %d", e.gamePort), 1)
 	text = strings.Replace(text, "port: 8081", fmt.Sprintf("port: %d", manPort), 1)
+	if more == withSignIn {
+		text, more = strings.Replace(text, "management:\n", "management:\n  sign_in: true\n", 1), ""
+	}
 	if err := os.WriteFile(filepath.Join(e.dir, "config.yml"), []byte(text+more), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	e.open()
+	if start {
+		if err := e.a.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e
+}
+
+// restart ends the application and starts it anew on the same data folder, without starting the game service.
+func (e *env) restart() {
+	e.t.Helper()
+	if err := e.s.Shutdown(5 * time.Second); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.a.Close(ctx); err != nil {
+		e.t.Fatal(err)
+	}
+	e.open()
+}
+
+// open opens the data folder and serves its management page.
+func (e *env) open() {
+	t := e.t
+	t.Helper()
 	schemas, err := database.LoadSchemas(os.DirFS(filepath.Join("..", "..")))
 	if err != nil {
 		t.Fatal(err)
@@ -130,13 +166,6 @@ func newEnvWith(t *testing.T, start bool, more string) *env {
 	go e.s.Serve()
 	t.Cleanup(func() { e.s.Shutdown(5 * time.Second) })
 	e.base = "http://" + e.s.Address()
-
-	if start {
-		if err := e.a.Start(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return e
 }
 
 var noRedirects = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -178,7 +207,7 @@ func (e *env) do(method, path string, form url.Values, headers map[string]string
 	return resp, string(b)
 }
 
-// client is a signed-in browser.
+// client is a browser that has the page open, signed in when that is needed.
 type client struct {
 	e      *env
 	cookie string
@@ -192,6 +221,11 @@ func (e *env) code() string {
 
 func (e *env) signIn() *client {
 	e.t.Helper()
+	if !e.s.signIn {
+		c := &client{e: e}
+		c.readToken()
+		return c
+	}
 	resp, _ := e.do("POST", "/login", url.Values{"code": {e.code()}}, nil)
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		e.t.Fatalf("sign-in answered %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -203,13 +237,18 @@ func (e *env) signIn() *client {
 		}
 	}
 	c := &client{e: e, cookie: cookie}
+	c.readToken()
+	return c
+}
+
+func (c *client) readToken() {
+	c.e.t.Helper()
 	_, page := c.get("/")
 	m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(page)
 	if m == nil {
-		e.t.Fatalf("no CSRF token on the overview:\n%s", page)
+		c.e.t.Fatalf("no CSRF token on the overview:\n%s", page)
 	}
 	c.csrf = m[1]
-	return c
 }
 
 func (c *client) get(path string) (*http.Response, string) {
@@ -308,7 +347,7 @@ func TestListenersAreSeparate(t *testing.T) {
 }
 
 func TestAccessCodeIsSingleUseAndShortLived(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	code := e.code()
 	if resp, _ := e.do("POST", "/login", url.Values{"code": {code}}, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("first use: %d", resp.StatusCode)
@@ -340,7 +379,7 @@ func TestAccessCodeIsSingleUseAndShortLived(t *testing.T) {
 }
 
 func TestNewAccessLinkIsPrintedOnTheConsoleOnly(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	resp, _ := e.do("POST", "/login/link", url.Values{}, nil)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("%d", resp.StatusCode)
@@ -365,7 +404,7 @@ func TestNewAccessLinkIsPrintedOnTheConsoleOnly(t *testing.T) {
 }
 
 func TestSignInIsRequired(t *testing.T) {
-	e := newEnv(t, true)
+	e := newSignInEnv(t, true)
 	for _, path := range []string{"/", "/config", "/database", "/database/restore?name=x.db", "/cabinets", "/logs",
 		"/about", "/about/license", "/shutdown"} {
 		resp, _ := e.do("GET", path, nil, nil)
@@ -395,7 +434,7 @@ func TestSignInIsRequired(t *testing.T) {
 }
 
 func TestSessionEnds(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 
 	c := e.signIn()
 	if resp, _ := c.post("/logout", nil); resp.StatusCode != http.StatusSeeOther {
@@ -439,7 +478,7 @@ func TestSessionEnds(t *testing.T) {
 }
 
 func TestActionsNeedTheCSRFToken(t *testing.T) {
-	e := newEnv(t, true)
+	e := newSignInEnv(t, true)
 	c := e.signIn()
 	other := e.signIn()
 	for _, token := range []string{"", "wrong", other.csrf} {
@@ -457,7 +496,7 @@ func TestActionsNeedTheCSRFToken(t *testing.T) {
 }
 
 func TestHostAndOriginChecks(t *testing.T) {
-	e := newEnv(t, true)
+	e := newSignInEnv(t, true)
 	c := e.signIn()
 	port := e.s.port
 	for _, host := range []string{"evil.example:" + port, "evil.example", "127.0.0.1", "127.0.0.1:1", "localhost",
@@ -499,7 +538,7 @@ func TestHostAndOriginChecks(t *testing.T) {
 }
 
 func TestSecurityHeaders(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	c := e.signIn()
 	for _, path := range []string{"/", "/login", "/api/status", "/static/app.css", "/nowhere"} {
 		resp, _ := c.e.do("GET", path, nil, map[string]string{"Cookie": c.cookie, "Origin": "http://evil.example"})
@@ -524,7 +563,7 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestNoGETChangesAnything(t *testing.T) {
-	e := newEnv(t, true)
+	e := newSignInEnv(t, true)
 	c := e.signIn()
 	for _, path := range []string{"/service/stop", "/service/restart", "/database/backup", "/database/check", "/logout"} {
 		if resp, _ := c.get(path); resp.StatusCode != http.StatusMethodNotAllowed {
@@ -637,7 +676,8 @@ func TestConfigurationPage(t *testing.T) {
 	for _, bad := range [][]string{
 		{"port", "70000"}, {"port", "x"}, {"management_port", fmt.Sprint(e.gamePort)}, {"services_host", ""},
 		{"services_host", "http://example/"}, {"keepalive", "a\x01b"}, {"host", ""}, {"host", "0.0.0.0"},
-		{"host", "192.168.1.10"}, {"host", "::1"}, {"host", "::ffff:127.0.0.1"}, {"host", "127.0.0.0"}, {"host", "localhost"},
+		{"host", "203.0.113.5"}, {"host", "::1"}, {"host_other", "0.0.0.0"},
+		{"lan_services_host", "http://x/"}, {"host", "::ffff:127.0.0.1"}, {"host", "127.0.0.0"}, {"host", "localhost"},
 	} {
 		resp, body := c.post("/config", form(bad...))
 		if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Nothing was saved") {
@@ -838,7 +878,7 @@ func TestCabinetsAreShownMasked(t *testing.T) {
 
 // Access codes, session IDs and CSRF tokens never reach the log, the log page or the log file.
 func TestLogsHoldNoCredentials(t *testing.T) {
-	e := newEnv(t, true)
+	e := newSignInEnv(t, true)
 	printed := e.s.PrintAccessLink()
 	code := printed[strings.Index(printed, "#")+1:]
 	resp, _ := e.do("POST", "/login", url.Values{"code": {code}}, nil)
@@ -954,7 +994,7 @@ func TestEmbeddedAssets(t *testing.T) {
 }
 
 func TestShutdownFromThePage(t *testing.T) {
-	e := newEnv(t, true)
+	e := newSignInEnv(t, true)
 	c := e.signIn()
 	if resp, _ := c.post("/shutdown", nil); resp.Header.Get("Location") != "/shutdown" || e.shutdowns.Load() != 0 {
 		t.Fatal("shut down without confirmation")
@@ -1326,7 +1366,7 @@ func TestPanicsAreNotLoggedWithTheirValue(t *testing.T) {
 
 // Without random numbers no credential is made: the request fails, and no session is started.
 func TestNoCredentialWithoutRandomNumbers(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	code := e.code()
 	old := randRead
 	randRead = func([]byte) (int, error) { return 0, errors.New("no entropy") }
@@ -1373,7 +1413,7 @@ func TestLinkedRevision(t *testing.T) {
 }
 
 func TestRemotePage(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	if resp, _ := e.do("GET", "/remote", nil, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("remote page without signing in: %d", resp.StatusCode)
 	}
@@ -1436,7 +1476,7 @@ func TestRemotePage(t *testing.T) {
 
 // A revocation that cannot be saved is reported on every page until it is saved, and Save again saves it.
 func TestRemoteUnsavedRevocationIsShown(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	c := e.signIn()
 	_, cred := c.post("/remote/authorize", url.Values{"name": {"den"}, "days": {"30"}})
 	id := regexp.MustCompile(`Credential: ([0-9a-f]{16})`).FindStringSubmatch(cred)

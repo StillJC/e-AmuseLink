@@ -9,7 +9,7 @@
 <section class="card">
   <h2>What this shows</h2>
   <p class="hint"><strong>Active</strong> means that the cabinet sent a request within the last {{.Timeout}}, since the game service last started. It is not a connection: the original protocol has none to watch, so a cabinet that was switched off stays active until that time has passed, and one that sends nothing for longer shows as inactive although it is on. The time is <code>management.cabinet_inactive_after</code> in config.yml.</p>
-  <p class="hint">A cabinet's model and PCBID are what it reported; nothing authenticates them, and PCBIDs are shortened here. Cabinets reporting the same PCBID and model the same way are one entry. "Remote" names the client credential the requests came with: the client program, not the cabinet, and one client can serve several cabinets.</p>
-  <p class="hint">Nothing here is saved. Cabinets are remembered until e-AmuseLink exits, at most {{.Max}} and at most {{.MaxSource}} from this computer or any one remote client; the one seen longest ago is forgotten first.</p>
+  <p class="hint">A cabinet's model and PCBID are what it reported; nothing authenticates them, and PCBIDs are shortened here. Cabinets reporting the same PCBID and model the same way are one entry. "Local" is an emulator on this computer, and "LAN" is a cabinet or emulator that connected over the local network, with the address it had. "Remote" names the client credential the requests came with: the client program, not the cabinet, and one client can serve several cabinets.</p>
+  <p class="hint">Nothing here is saved. Cabinets are remembered until e-AmuseLink exits, at most {{.Max}} and at most {{.MaxSource}} from this computer, any one LAN address or any one remote client; the one seen longest ago is forgotten first.</p>
 </section>
 {{end}}{{end}}

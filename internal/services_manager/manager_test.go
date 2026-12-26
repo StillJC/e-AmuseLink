@@ -2,6 +2,7 @@ package services_manager
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"net/http"
@@ -153,14 +154,39 @@ func TestKeepaliveOverride(t *testing.T) {
 	cfg.Server.Keepalive = "pa=133.221.3.1&ga=192.168.0.1"
 	m := NewServicesManager(cfg)
 	constant := "pa=127.0.0.1"
-	if got := m.Url("x", constantModule{"keepalive", &constant}); got != cfg.Server.Keepalive {
+	if got := m.Url(context.Background(), "x", constantModule{"keepalive", &constant}); got != cfg.Server.Keepalive {
 		t.Fatalf("keepalive %q", got)
 	}
-	if got := m.Url("x", constantModule{"ntp", &constant}); got != constant {
+	if got := m.Url(context.Background(), "x", constantModule{"ntp", &constant}); got != constant {
 		t.Fatalf("other constant %q", got)
 	}
-	if got := m.Url("x", testModule{}); got != "http://192.168.50.1/" {
+	if got := m.Url(context.Background(), "x", testModule{}); got != "http://192.168.50.1/" {
 		t.Fatalf("service url %q", got)
+	}
+}
+
+// A game on the LAN is told addresses that work there, by how its request arrived and not by anything it says.
+func TestAdvertisedByOrigin(t *testing.T) {
+	cfg, err := config.Parse([]byte(strings.Replace(config.Default, `host: "127.0.0.1"`, `host: "192.168.1.20"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewServicesManager(*cfg)
+	ownKeepalive := "own"
+	for _, x := range []struct {
+		name                      string
+		ctx                       context.Context
+		services, keepalive, shop string
+	}{
+		{"this computer", context.Background(), "http://192.168.50.1/", config.EmulatorKeepalive, "192.168.50.1"},
+		{"remote client", WithClient(context.Background(), "id"), "http://192.168.50.1/", config.EmulatorKeepalive, "192.168.50.1"},
+		{"LAN", WithLAN(context.Background(), "192.168.1.50"), "http://192.168.1.20:8080/",
+			"pa=127.0.0.1&ga=127.0.0.1&ping=ping://127.0.0.1", "192.168.1.20"},
+	} {
+		got := []string{m.Url(x.ctx, "x", testModule{}), m.Url(x.ctx, "x", constantModule{"keepalive", &ownKeepalive}), m.ShopServer(x.ctx)}
+		if want := []string{x.services, x.keepalive, x.shop}; strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s: %q, want %q", x.name, got, want)
+		}
 	}
 }
 
@@ -180,11 +206,14 @@ type recordingObserver struct {
 	calls []string
 }
 
-func (r *recordingObserver) RequestHandled(model models.ModelString, srcid, client, call string, ok bool) {
+func (r *recordingObserver) RequestHandled(model models.ModelString, srcid string, from Origin, call string, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if client != "" {
-		srcid += " via " + client
+	if from.Client != "" {
+		srcid += " via " + from.Client
+	}
+	if from.LAN != "" {
+		srcid += " from " + from.LAN
 	}
 	r.calls = append(r.calls, fmt.Sprintf("%s %s %s %v", model.Model(), srcid, call, ok))
 }

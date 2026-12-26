@@ -53,5 +53,5 @@
 {{end}}
 
 {{define "cabinet"}}<td>{{.Game}} <span class="hint"><code>{{.Model}}</code></span></td><td><code>{{.Masked}}</code></td>
-      <td>{{if .Client}}Remote: {{or .ClientName "name not known"}} <span class="hint"><code>{{.Client}}</code>{{with .ClientState}}{{if ne . "authorized"}} ({{.}}){{end}}{{end}}</span>{{else}}Local{{end}}</td>
+      <td>{{if .Client}}Remote: {{or .ClientName "name not known"}} <span class="hint"><code>{{.Client}}</code>{{with .ClientState}}{{if ne . "authorized"}} ({{.}}){{end}}{{end}}</span>{{else if .LAN}}LAN <span class="hint"><code>{{.LAN}}</code></span>{{else}}Local{{end}}</td>
       <td>{{.Ago}} ago <span class="hint">{{with .LastCall}}<code>{{.}}</code>{{end}}</span></td><td>{{clock .FirstSeen}}</td><td class="n">{{num .Requests}}</td><td class="n">{{num .Failures}}</td>{{end}}

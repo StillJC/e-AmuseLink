@@ -59,7 +59,12 @@ func TestLoggingIsAWarning(t *testing.T) {
 func TestInvalidConfigurations(t *testing.T) {
 	cases := map[string][2]string{
 		"all interfaces":     {`host: "127.0.0.1"`, `host: "0.0.0.0"`},
-		"LAN address":        {`host: "127.0.0.1"`, `host: "192.168.1.10"`},
+		"public address":     {`host: "127.0.0.1"`, `host: "203.0.113.5"`},
+		"link-local address": {`host: "127.0.0.1"`, `host: "169.254.1.1"`},
+		"shared address":     {`host: "127.0.0.1"`, `host: "100.64.0.1"`},
+		"next to private":    {`host: "127.0.0.1"`, `host: "172.32.0.1"`},
+		"private IPv6":       {`host: "127.0.0.1"`, `host: "fd00::1"`},
+		"mapped private":     {`host: "127.0.0.1"`, `host: "::ffff:192.168.1.10"`},
 		"host name":          {`host: "127.0.0.1"`, `host: "localhost"`},
 		"IPv6 loopback":      {`host: "127.0.0.1"`, `host: "::1"`},
 		"mapped IPv4":        {`host: "127.0.0.1"`, `host: "::ffff:127.0.0.1"`},
@@ -106,6 +111,99 @@ func TestServerHostAcceptsTheLoopbackRange(t *testing.T) {
 		}
 		if _, err := c.Validate(); err != nil || c.Server.Host != host {
 			t.Errorf("%s: %v", host, err)
+		}
+	}
+}
+
+// lan is the default configuration with the game service on a local network address, and other edits.
+func lan(t *testing.T, edits ...string) *Config {
+	t.Helper()
+	text := strings.Replace(Default, `host: "127.0.0.1"`, `host: "192.168.1.20"`, 1)
+	for i := 0; i+1 < len(edits); i += 2 {
+		next := strings.Replace(text, edits[i], edits[i+1], 1)
+		if next == text {
+			t.Fatalf("%q not found", edits[i])
+		}
+		text = next
+	}
+	c, err := load(t, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestServerHostAcceptsPrivateAddresses(t *testing.T) {
+	for _, host := range []string{"10.0.0.5", "172.16.0.1", "172.31.255.254", "192.168.1.20"} {
+		c, err := load(t, strings.Replace(Default, `host: "127.0.0.1"`, `host: "`+host+`"`, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Validate(); err != nil || !c.LAN() {
+			t.Errorf("%s: LAN %v, %v", host, c.LAN(), err)
+		}
+	}
+	if c, _ := load(t, Default); c.LAN() {
+		t.Error("the default is on the LAN")
+	}
+	// On the LAN the game service is on 127.0.0.1 too, where the management page is.
+	if _, err := lan(t, "port: 8080", "port: 8081").Validate(); err == nil || !strings.Contains(err.Error(), "management.port") {
+		t.Errorf("both on 127.0.0.1:8081: %v", err)
+	}
+}
+
+func TestAdvertised(t *testing.T) {
+	const stock, own = `services_host: "192.168.50.1"`, "pa=127.0.0.1&ga=127.0.0.1&ping=ping://127.0.0.1"
+	emulator := Advertised{"192.168.50.1", EmulatorKeepalive, "192.168.50.1"}
+	for name, x := range map[string]struct {
+		edits []string
+		local Advertised
+		lan   Advertised
+	}{
+		"other port": {nil, emulator, Advertised{"192.168.1.20:8080", own, "192.168.1.20"}},
+		"port 80":    {[]string{"port: 8080", "port: 80"}, emulator, Advertised{"192.168.1.20", own, "192.168.1.20"}},
+		"override": {[]string{stock, stock + "\n  lan_services_host: \"games.lan:81\""}, emulator,
+			Advertised{"games.lan:81", own, "192.168.1.20"}},
+		"emulators on the LAN": {[]string{stock, stock + "\n  lan_services_host: \"192.168.50.1\""}, emulator, emulator},
+		"customized, emulators on the LAN": {[]string{stock, `services_host: "10.0.0.5:90"` + "\n  lan_services_host: \"192.168.50.1\""},
+			Advertised{"10.0.0.5:90", EmulatorKeepalive, "192.168.50.1"}, emulator},
+		"all customized, emulators on the LAN": {[]string{stock, `services_host: "10.0.0.5:90"` + "\n  lan_services_host: \"192.168.50.1\"",
+			EmulatorKeepalive, "pa=1", `server_addr: "192.168.50.1"`, `server_addr: "10.0.0.6"`},
+			Advertised{"10.0.0.5:90", "pa=1", "10.0.0.6"}, Advertised{"192.168.50.1", "pa=1", "10.0.0.6"}},
+		"customized, override": {[]string{stock, `services_host: "10.0.0.5:90"` + "\n  lan_services_host: \"games.lan:81\""},
+			Advertised{"10.0.0.5:90", EmulatorKeepalive, "192.168.50.1"}, Advertised{"games.lan:81", own, "192.168.1.20"}},
+		"customized": {[]string{stock, `services_host: "10.0.0.5:90"`, EmulatorKeepalive, "pa=1", `server_addr: "192.168.50.1"`, `server_addr: ""`},
+			Advertised{"10.0.0.5:90", "pa=1", ""}, Advertised{"10.0.0.5:90", "pa=1", ""}},
+		"games' own keepalive": {[]string{EmulatorKeepalive, ""}, Advertised{"192.168.50.1", "", "192.168.50.1"},
+			Advertised{"192.168.1.20:8080", "", "192.168.1.20"}},
+	} {
+		c := lan(t, x.edits...)
+		if _, err := c.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := c.Advertised(false); got != x.local {
+			t.Errorf("%s: this computer %+v", name, got)
+		}
+		if got := c.Advertised(true); got != x.lan {
+			t.Errorf("%s: LAN %+v", name, got)
+		}
+	}
+}
+
+func TestSignInRequired(t *testing.T) {
+	const management, remote = "management:\n", "\nremote:\n  enabled: true\n  host: \"0.0.0.0\"\n  port: 8443\n  names: [\"x\"]\n"
+	for text, want := range map[string]bool{
+		Default:          false,
+		Default + remote: true,
+		strings.Replace(Default, management, management+"  sign_in: true\n", 1):         true,
+		strings.Replace(Default+remote, management, management+"  sign_in: false\n", 1): false,
+	} {
+		c, err := load(t, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.SignInRequired(); got != want {
+			t.Errorf("sign-in %v, want %v:\n%s", got, want, text[len(text)-80:])
 		}
 	}
 }

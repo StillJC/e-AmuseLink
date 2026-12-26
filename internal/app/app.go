@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +71,13 @@ type App struct {
 
 	allowCreate bool
 
-	// Test seams: wrap the game service's handler, to hold requests in progress, and its listener, to make it fail.
+	managementSignIn atomic.Pointer[bool] // see SetManagementSignIn
+
+	// The system's, unless a test replaces them.
+	lanAddresses func() []LANAddress
+	listen       func(network, address string) (net.Listener, error)
+
+	// Test seams: wrap the game service's handler, to hold requests in progress, and its listeners, to make them fail.
 	wrapHandler  func(http.Handler) http.Handler
 	wrapListener func(net.Listener) net.Listener
 
@@ -110,8 +115,11 @@ type Status struct {
 	SchemaVersion int
 	Address       string // the bound listener, host:port, while running
 	ServicesHost  string // the address games are told to use
-	StartedAt     time.Time
-	OpenedAt      time.Time // when this instance took the data folder
+	// While Address is on the local network: the listener for this computer, and what games on the LAN are told.
+	LocalAddress    string
+	LANServicesHost string
+	StartedAt       time.Time
+	OpenedAt        time.Time // when this instance took the data folder
 	// The SHA-256, in hex, of the configuration file the running game service read; compare Config().Digest.
 	ConfigDigest string
 	LastError    string
@@ -166,6 +174,9 @@ func Open(opts Options) (*App, error) {
 		logs:     logs,
 		cabinets: newCabinetTracker(now),
 		now:      now,
+
+		lanAddresses: LANAddresses,
+		listen:       net.Listen,
 	}
 	a.status = Status{State: Stopped, Version: BuildVersion(), DataDir: dir.Path, OpenedAt: time.Now()}
 	logFile.ReportErrors(func(err error) {
@@ -306,6 +317,10 @@ func (a *App) start(ctx context.Context) error {
 		return err
 	}
 
+	if m := a.managementSignIn.Load(); m != nil && *m != cfg.SignInRequired() {
+		return ErrFullRestart
+	}
+
 	db, report, err := database.Prepare(ctx, dbPath, a.dir.Join(datadir.BackupsDir), a.schemas, a.allowCreate)
 	if err != nil {
 		return err
@@ -341,13 +356,9 @@ func (a *App) start(ctx context.Context) error {
 		remoteHandler = a.wrapHandler(remoteHandler)
 	}
 
-	address := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
-	ln, err := net.Listen("tcp4", address)
+	lns, err := a.listenGame(cfg)
 	if err != nil {
-		return closeDB(fmt.Errorf("game service cannot listen on %s (is another server using the port?): %w", address, err))
-	}
-	if a.wrapListener != nil {
-		ln = a.wrapListener(ln)
+		return closeDB(err)
 	}
 
 	var rsrv *remote.Server
@@ -355,23 +366,30 @@ func (a *App) start(ctx context.Context) error {
 	if cfg.Remote.Enabled {
 		rsrv, rstatus, err = a.listenRemote(cfg, remoteHandler)
 		if err != nil {
-			ln.Close()
+			for _, ln := range lns {
+				ln.Close()
+			}
 			return closeDB(err)
 		}
 	}
 
 	// Running is recorded before serving starts, so that a failure as soon as it starts is recorded after it, never
-	// overwritten by it. end, which Ended returns, is closed when either listener stops serving; gameEnd when the
-	// game service's has.
+	// overwritten by it. end, which Ended returns, is closed when any listener stops serving; gameEnd when all of
+	// the game service's have.
 	end, gameEnd := make(chan struct{}), make(chan struct{})
 	var endOnce sync.Once
 	ended := func() { endOnce.Do(func() { close(end) }) }
 	a.db, a.srv, a.serveEnd = db, srv, gameEnd
-	bound := ln.Addr().String()
+	bound := lns[0].Addr().String()
+	told, local, toldLAN := cfg.Advertised(false).Services, "", ""
+	if cfg.LAN() {
+		local, toldLAN = lns[1].Addr().String(), cfg.Advertised(true).Services
+	}
 	a.setStatus(func(s *Status) {
 		s.State = Running
 		s.Address = bound
-		s.ServicesHost = cfg.Server.ServicesUrl
+		s.ServicesHost = told
+		s.LocalAddress, s.LANServicesHost = local, toldLAN
 		s.Database = dbPath
 		s.SchemaVersion = database.CurrentVersion
 		s.StartedAt = a.now()
@@ -380,15 +398,38 @@ func (a *App) start(ctx context.Context) error {
 		s.Remote = rstatus
 		s.remote = rsrv
 	})
-	a.log.Printf("game service listening on %s; games are told to use %s", bound, cfg.Server.ServicesUrl)
-
-	go func() {
-		err := srv.Serve(ln)
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			a.log.Printf("game service stopped serving: %v", err)
-			a.setStatus(func(s *Status) { s.State = Failed; s.LastError = err.Error() })
+	if cfg.LAN() {
+		a.log.Printf("game service listening on %s for the local network; games there are told to use %s", bound, toldLAN)
+		if cfg.Server.Port != 80 {
+			a.log.Printf("original cabinets first connect to port 80, not %d; see docs/LAN.md", cfg.Server.Port)
 		}
-		ended()
+		a.log.Printf("game service listening on %s for this computer; games are told to use %s", local, told)
+	} else {
+		a.log.Printf("game service listening on %s; games are told to use %s", bound, told)
+	}
+
+	// The listeners fail together: the first to stop serving other than by Shutdown, whose error is always
+	// ErrServerClosed, is the failure; the others are closed because of it, and their errors say nothing more.
+	var failure sync.Once
+	var serving sync.WaitGroup
+	for _, ln := range lns {
+		serving.Add(1)
+		go func(ln net.Listener) {
+			defer serving.Done()
+			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+				failure.Do(func() {
+					a.log.Printf("game service stopped serving: %v", err)
+					a.setStatus(func(s *Status) { s.State = Failed; s.LastError = err.Error() })
+					for _, other := range lns {
+						other.Close()
+					}
+				})
+			}
+			ended()
+		}(ln)
+	}
+	go func() {
+		serving.Wait()
 		close(gameEnd)
 	}()
 	if rsrv != nil {
@@ -444,7 +485,8 @@ func (a *App) stop(ctx context.Context) error {
 	}
 
 	if a.srv != nil {
-		if err := a.srv.Shutdown(ctx); err != nil {
+		// ErrClosed is about a listener that had failed already; Shutdown gives it only once no request is left.
+		if err := a.srv.Shutdown(ctx); err != nil && !errors.Is(err, net.ErrClosed) {
 			err = fmt.Errorf("requests still in progress; database left open: %w", err)
 			a.log.Printf("stop: %v", err)
 			a.setStatus(func(s *Status) { s.LastError = err.Error() })
@@ -470,7 +512,7 @@ func (a *App) stop(ctx context.Context) error {
 
 	a.setStatus(func(s *Status) {
 		s.State = Stopped
-		s.Address = ""
+		s.Address, s.LocalAddress = "", ""
 		s.ConfigDigest = ""
 		if closeErr != nil {
 			s.LastError = closeErr.Error()

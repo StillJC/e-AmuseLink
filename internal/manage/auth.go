@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
-// Access to the management interface: a one-time access code, given on the console in the access link, is exchanged
-// for a session kept in a cookie. Codes and session IDs are 256-bit random values; they are never logged.
+// Sessions of the management interface. Without sign-in there is one, for every browser, which lasts as long as this
+// process: it carries the CSRF token and the messages for the next page, and proves nothing about who uses it. With
+// sign-in, a one-time access code, given on the console in the access link, is exchanged for a session kept in a
+// cookie. Codes and session IDs are 256-bit random values; they are never logged.
 const (
 	codeLifetime = 5 * time.Minute
 	sessionIdle  = 2 * time.Hour
@@ -37,12 +39,19 @@ type auth struct {
 	code        string // the one access code that is valid, or ""
 	codeExpires time.Time
 
+	shared string // the ID of the one session used without sign-in, or ""
+
 	// Keyed by the SHA-256 of the session ID, so that looking one up takes no time that depends on the ID.
 	sessions map[[32]byte]*session
 }
 
-func newAuth(now func() time.Time) *auth {
-	return &auth{now: now, sessions: map[[32]byte]*session{}}
+func newAuth(now func() time.Time, signIn bool) *auth {
+	a := &auth{now: now, sessions: map[[32]byte]*session{}}
+	if !signIn {
+		a.shared = random()
+		a.sessions[sha256.Sum256([]byte(a.shared))] = &session{csrf: random()}
+	}
+	return a
 }
 
 // Test seam.
@@ -95,6 +104,9 @@ func (a *auth) redeem(code string) (string, bool) {
 }
 
 func (a *auth) expire(now time.Time) {
+	if a.shared != "" {
+		return
+	}
 	for k, s := range a.sessions {
 		if !now.Before(s.seen.Add(sessionIdle)) || !now.Before(s.created.Add(sessionLimit)) {
 			delete(a.sessions, k)
@@ -158,5 +170,8 @@ func (a *auth) addFlash(id string, f flash) {
 func (a *auth) end(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if id == a.shared {
+		return // it ends with the process
+	}
 	delete(a.sessions, sha256.Sum256([]byte(id)))
 }

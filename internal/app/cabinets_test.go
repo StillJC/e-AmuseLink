@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
 )
 
 // The tracker keeps a source ID only in the PCBID form games send, and a model only in its protocol form, so a
@@ -15,10 +16,10 @@ import (
 func TestCabinetIdentitiesAreBounded(t *testing.T) {
 	tr := newCabinetTracker(time.Now)
 	long := strings.Repeat("A", 1<<20)
-	tr.RequestHandled(models.ModelString("C39:J:A:A:2004000000"), "0140010203040506070B", "", "services.get", true)
-	tr.RequestHandled(models.ModelString("C39:J:A:A:"+long), long, "", "services.get", true)
-	tr.RequestHandled(models.ModelString("C39:J:A:A"), "TAROYAMADA-86420", "", "services.get", true)
-	tr.RequestHandled(models.ModelString(long+":J:A:A"), "0140010203040506070b", "", "services.get", false)
+	tr.RequestHandled(models.ModelString("C39:J:A:A:2004000000"), "0140010203040506070B", services_manager.Origin{}, "services.get", true)
+	tr.RequestHandled(models.ModelString("C39:J:A:A:"+long), long, services_manager.Origin{}, "services.get", true)
+	tr.RequestHandled(models.ModelString("C39:J:A:A"), "TAROYAMADA-86420", services_manager.Origin{}, "services.get", true)
+	tr.RequestHandled(models.ModelString(long+":J:A:A"), "0140010203040506070b", services_manager.Origin{}, "services.get", false)
 
 	got := map[string]Cabinet{}
 	for _, c := range tr.snapshot() {
@@ -39,7 +40,7 @@ func TestCabinetIdentitiesAreBounded(t *testing.T) {
 	}
 
 	for i := 0; i < 3*MaxSourceCabinets; i++ {
-		tr.RequestHandled(models.ModelString("C39:J:A:A"), "0140"+strings.Repeat("0", 12)+strings.ToUpper(hex4(i)), "", "x", true)
+		tr.RequestHandled(models.ModelString("C39:J:A:A"), "0140"+strings.Repeat("0", 12)+strings.ToUpper(hex4(i)), services_manager.Origin{}, "x", true)
 	}
 	if n := len(tr.snapshot()); n != MaxSourceCabinets {
 		t.Errorf("%d cabinets kept", n)
@@ -78,7 +79,7 @@ func TestCabinetIdentity(t *testing.T) {
 		{"a", "D39:J:A:A", 1}, {"b", "D39:J:A:A", 1}, // the same PCBID through two clients
 		{"a", "D39:J:A:A", 2}, // two cabinets behind one client
 	} {
-		tr.RequestHandled(models.ModelString(r.model), testPCBID(r.id), r.client, "services.get", true)
+		tr.RequestHandled(models.ModelString(r.model), testPCBID(r.id), services_manager.Origin{Client: r.client}, "services.get", true)
 	}
 	list := tr.snapshot()
 	if len(list) != 6 {
@@ -135,7 +136,7 @@ func TestCabinetsOfOneSourceDoNotPushOutOthers(t *testing.T) {
 	tr := newCabinetTracker(clock.now)
 	add := func(client string, id int) {
 		clock.t = clock.t.Add(time.Second)
-		tr.RequestHandled("D39:J:A:A", testPCBID(id), client, "x", true)
+		tr.RequestHandled("D39:J:A:A", testPCBID(id), services_manager.Origin{Client: client}, "x", true)
 	}
 	add("", 1)
 	add("quiet", 1)
@@ -165,13 +166,13 @@ func TestCabinetEvictionIsPredictable(t *testing.T) {
 		clock := &testClock{time.Unix(1000, 0)}
 		tr := newCabinetTracker(clock.now)
 		for i := 0; i < MaxCabinets; i++ {
-			tr.RequestHandled("D39:J:A:A", testPCBID(i), fmt.Sprint("client", i/(MaxSourceCabinets/2)), "x", true)
+			tr.RequestHandled("D39:J:A:A", testPCBID(i), services_manager.Origin{Client: fmt.Sprint("client", i/(MaxSourceCabinets/2))}, "x", true)
 		}
 		if n := len(tr.snapshot()); n != MaxCabinets {
 			t.Fatalf("%d cabinets", n)
 		}
 		clock.t = clock.t.Add(time.Second)
-		tr.RequestHandled("D39:J:A:A", testPCBID(9999), "late", "x", true)
+		tr.RequestHandled("D39:J:A:A", testPCBID(9999), services_manager.Origin{Client: "late"}, "x", true)
 		if n := len(tr.snapshot()); n != MaxCabinets || !tr.has("late", "D39:J:A:A", testPCBID(9999)) {
 			t.Fatalf("%d cabinets after one more", n)
 		}
@@ -198,7 +199,7 @@ func TestCabinetTrackerConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 2000; i++ {
-				tr.RequestHandled("D39:J:A:A", testPCBID(i%100), fmt.Sprint(w), "x", i%2 == 0)
+				tr.RequestHandled("D39:J:A:A", testPCBID(i%100), services_manager.Origin{Client: fmt.Sprint(w)}, "x", i%2 == 0)
 			}
 		}()
 		go func() {

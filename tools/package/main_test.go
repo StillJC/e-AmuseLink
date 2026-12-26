@@ -108,7 +108,7 @@ func TestRefusedNames(t *testing.T) {
 			t.Errorf("%s not refused", n)
 		}
 	}
-	for _, n := range []string{"README.md", "LICENSE", "docs/CATALOG.md", "docs/REMOTE.md", "docs/config.arcadeduck.yml", "config.arcadeduck.yml",
+	for _, n := range []string{"README.md", "LICENSE", "docs/CATALOG.md", "docs/LAN.md", "docs/REMOTE.md", "docs/config.arcadeduck.yml", "config.arcadeduck.yml",
 		"internal/remote/authority.go", "internal/manage/web/remote.html",
 		"LICENSES/third-party/go/LICENSE", "e-AmuseLink.exe", "e-amuselink", "SOURCE.txt", "go.sum", "rsrc_windows_amd64.syso",
 		"internal/catalog/catalog.json", "internal/database/history/e-amuselink-v3.sql", "internal/datadir/datadir.go",

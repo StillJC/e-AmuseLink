@@ -5,7 +5,7 @@
 # service host is 192.168.50.1. ArcadeDuck connects the cabinet's connections to the service host to
 # the server set in [ArcadeSystem573] NetworkUnitServer (127.0.0.1:8080 here), on this computer only.
 server:
-  host: "127.0.0.1" # Keep the server on this computer; the original protocol is not safe on a network
+  host: "127.0.0.1" # This computer only. For a trusted local network, see docs/LAN.md; ArcadeDuck here still uses 127.0.0.1
   port: 8080 # [ArcadeSystem573] NetworkUnitServer = 127.0.0.1:8080
   services_host: "192.168.50.1" # The address the emulated cabinet reaches this server at
   logging: false

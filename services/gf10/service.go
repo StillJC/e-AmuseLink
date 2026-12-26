@@ -31,7 +31,7 @@ func (s *service) GetModuleMap() services_manager.ModuleMap {
 	return s.moduleMap
 }
 
-func New(manager services_manager.ServicesManager, conn *sql.DB, eemallShopServerAddress string) services_manager.Service {
+func New(manager services_manager.ServicesManager, conn *sql.DB) services_manager.Service {
 	db := db.New(conn)
 
 	return &service{
@@ -46,7 +46,7 @@ func New(manager services_manager.ServicesManager, conn *sql.DB, eemallShopServe
 				providers.NewUserIdDataProvider(db, GAME_TYPE),
 			),
 			"binary":  gfdm_common.NewModuleBinary(),
-			"shopinf": gfdm_common.NewModuleShopinf(eemallShopServerAddress),
+			"shopinf": gfdm_common.NewModuleShopinf(manager),
 			"eemall":  gfdm_common.NewModuleEemall(),
 
 			"eemall2": modules.NewModuleEemall2(db, GAME_TYPE),

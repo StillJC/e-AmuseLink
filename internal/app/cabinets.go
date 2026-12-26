@@ -10,6 +10,7 @@ import (
 	"github.com/StillJC/e-AmuseLink/internal/logsafe"
 	"github.com/StillJC/e-AmuseLink/internal/models"
 	"github.com/StillJC/e-AmuseLink/internal/remote"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
 )
 
 // Cabinet is a cabinet recently seen in requests. Model and SourceID are what the cabinet sent: the original protocol
@@ -26,11 +27,13 @@ import (
 // kept only when it is a PCBID as the games make it, 20 upper-case hex digits ("0140", the family byte, six serial
 // bytes and the check byte). Requests with any other source ID count toward one entry per model with SourceID "".
 //
-// Client is the remote client credential the cabinet's requests came with, "" for this computer. It says which
-// authorized client sent them, not which cabinet: one client can serve several cabinets, and the same reported
-// cabinet seen through two clients is two entries.
+// Client is the remote client credential the cabinet's requests came with. It says which authorized client sent them,
+// not which cabinet: one client can serve several cabinets. LAN is the IP address they came from, when they were
+// received on the local network's address; nothing authenticates those. Both are "" for this computer. The same
+// reported cabinet seen through two clients, or from two addresses, is two entries.
 type Cabinet struct {
 	Client    string
+	LAN       string
 	Model     string
 	SourceID  string
 	FirstSeen time.Time
@@ -48,8 +51,8 @@ type Cabinet struct {
 
 var pcbid = regexp.MustCompile(`^[0-9A-F]{20}$`)
 
-// At most MaxCabinets are remembered, and at most MaxSourceCabinets that came the same way: from this computer, or
-// with one remote client credential. To make room, the one seen longest ago is forgotten, of the same source when that
+// At most MaxCabinets are remembered, and at most MaxSourceCabinets that came the same way: from this computer,
+// from one address on the LAN, or with one remote client credential. To make room, the one seen longest ago is forgotten, of the same source when that
 // source is full and otherwise of all. A source sending made-up identities can therefore push out its own cabinets,
 // but not on its own everyone else's. A cabinet forgotten and seen again is a new entry. Nothing is stored on disk.
 const (
@@ -69,7 +72,7 @@ func newCabinetTracker(now func() time.Time) *cabinetTracker {
 	return &cabinetTracker{cabinets: map[string]*Cabinet{}, now: now}
 }
 
-func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, client string, call string, ok bool) {
+func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, from services_manager.Origin, call string, ok bool) {
 	t.requests.Add(1)
 	if !ok {
 		t.failures.Add(1)
@@ -79,7 +82,7 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 	if !pcbid.MatchString(srcid) {
 		srcid = ""
 	}
-	key := client + "\x00" + modelLabel + "\x00" + srcid
+	key := from.Client + "\x00" + from.LAN + "\x00" + modelLabel + "\x00" + srcid
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -87,8 +90,8 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 
 	c, found := t.cabinets[key]
 	if !found {
-		t.makeRoom(client)
-		c = &Cabinet{Client: client, Model: modelLabel, SourceID: srcid, FirstSeen: now}
+		t.makeRoom(from)
+		c = &Cabinet{Client: from.Client, LAN: from.LAN, Model: modelLabel, SourceID: srcid, FirstSeen: now}
 		t.cabinets[key] = c
 	}
 	c.LastSeen = now
@@ -99,21 +102,22 @@ func (t *cabinetTracker) RequestHandled(model models.ModelString, srcid string, 
 	}
 }
 
-// makeRoom forgets a cabinet if one more from client would exceed a limit. Called holding mu.
-func (t *cabinetTracker) makeRoom(client string) {
-	fromClient := 0
+// makeRoom forgets a cabinet if one more from the same source would exceed a limit. Called holding mu.
+func (t *cabinetTracker) makeRoom(from services_manager.Origin) {
+	same := func(c *Cabinet) bool { return c.Client == from.Client && c.LAN == from.LAN }
+	n := 0
 	for _, c := range t.cabinets {
-		if c.Client == client {
-			fromClient++
+		if same(c) {
+			n++
 		}
 	}
-	sourceFull := fromClient >= MaxSourceCabinets
+	sourceFull := n >= MaxSourceCabinets
 	if !sourceFull && len(t.cabinets) < MaxCabinets {
 		return
 	}
 	oldest := ""
 	for k, c := range t.cabinets {
-		if sourceFull && c.Client != client {
+		if sourceFull && !same(c) {
 			continue
 		}
 		// Of cabinets last seen at the same moment, the first by key, so that the choice never depends on map order.

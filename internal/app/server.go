@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -44,14 +46,14 @@ func newGameServer(cfg *config.Config, db *sql.DB, dataDir, dbPath string, obser
 	manager.RegisterService(gf8.SERVICE_NAME, gf8.New(manager, db))
 	manager.RegisterService(gf8puv.SERVICE_NAME, gf8puv.New(manager, db))
 	manager.RegisterService(gf9.SERVICE_NAME, gf9.New(manager, db))
-	manager.RegisterService(gf10.SERVICE_NAME, gf10.New(manager, db, cfg.EemallShopServer.ServerAddress))
-	manager.RegisterService(gf11.SERVICE_NAME, gf11.New(manager, db, cfg.EemallShopServer.ServerAddress))
+	manager.RegisterService(gf10.SERVICE_NAME, gf10.New(manager, db))
+	manager.RegisterService(gf11.SERVICE_NAME, gf11.New(manager, db))
 
 	manager.RegisterService(dm7.SERVICE_NAME, dm7.New(manager, db))
 	manager.RegisterService(dm7puv.SERVICE_NAME, dm7puv.New(manager, db))
 	manager.RegisterService(dm8.SERVICE_NAME, dm8.New(manager, db))
-	manager.RegisterService(dm9.SERVICE_NAME, dm9.New(manager, db, cfg.EemallShopServer.ServerAddress))
-	manager.RegisterService(dm10.SERVICE_NAME, dm10.New(manager, db, cfg.EemallShopServer.ServerAddress))
+	manager.RegisterService(dm9.SERVICE_NAME, dm9.New(manager, db))
+	manager.RegisterService(dm10.SERVICE_NAME, dm10.New(manager, db))
 
 	routes, err := loadStaticRoutes(cfg, dataDir, dbPath, logger)
 	if err != nil {
@@ -78,6 +80,7 @@ func newGameServer(cfg *config.Config, db *sql.DB, dataDir, dbPath string, obser
 		return e
 	}
 	e, re := newRouter(), newRouter()
+	e.Use(echo.WrapMiddleware(markLAN))
 	routes.register(e, re)
 
 	return &http.Server{
@@ -89,6 +92,33 @@ func newGameServer(cfg *config.Config, db *sql.DB, dataDir, dbPath string, obser
 		IdleTimeout:       60 * time.Second,
 		ErrorLog:          logger,
 	}, re, nil
+}
+
+// onLoopback reports whether a request's connection was accepted on a loopback address of this computer. Nothing the
+// request says is asked, and a connection whose address is not known is not on one.
+func onLoopback(r *http.Request) bool {
+	on, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return false
+	}
+	local, err := netip.ParseAddrPort(on.String())
+	return err == nil && local.Addr().Unmap().IsLoopback()
+}
+
+// markLAN marks the requests received on the local network's address. It goes by the address the connection was
+// accepted on, not by who connected: a program on this computer that uses the LAN address is on the LAN too, and is
+// told addresses that work there.
+func markLAN(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !onLoopback(r) {
+			from := "unknown address"
+			if peer, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+				from = peer.Addr().Unmap().String()
+			}
+			r = r.WithContext(services_manager.WithLAN(r.Context(), from))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requestLog logs one line per request: method, the route it matched, status and duration, and for a request from a

@@ -9,6 +9,7 @@ import (
 
 	"github.com/StillJC/e-AmuseLink/internal/models"
 	"github.com/StillJC/e-AmuseLink/internal/remote"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
 )
 
 // Cabinets of remote clients whose credential ends. Synthetic credentials and cabinets, over the real listener.
@@ -190,7 +191,7 @@ func TestExpiredClientsCabinetsAreInactiveAtOnce(t *testing.T) {
 		t.Fatalf("as it expires: %+v", c)
 	}
 	// A request that was in progress completes later.
-	m.a.cabinets.RequestHandled(models.ModelString(c.Model), c.SourceID, short.ID, "services.get", true)
+	m.a.cabinets.RequestHandled(models.ModelString(c.Model), c.SourceID, services_manager.Origin{Client: short.ID}, "services.get", true)
 	if c := m.cabinet(t, short.ID); c.Active || c.Requests != 2 {
 		t.Fatalf("after a late request: %+v", c)
 	}
@@ -205,7 +206,7 @@ func TestRevocationDuringConcurrentObservations(t *testing.T) {
 	gone, _ := m.client(t, "gone", 30)
 	kept, _ := m.client(t, "kept", 30)
 	observe := func(client string) {
-		m.a.cabinets.RequestHandled("D39:J:A:A", testPCBID(1), client, "services.get", true)
+		m.a.cabinets.RequestHandled("D39:J:A:A", testPCBID(1), services_manager.Origin{Client: client}, "services.get", true)
 	}
 	observe(gone.ID)
 	observe(kept.ID)

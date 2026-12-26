@@ -60,7 +60,7 @@ var gameplayPages = []string{"/games", "/players", "/players?game=gf10", "/playe
 	"/stats?game=gf9"}
 
 func TestGameplayPagesNeedASession(t *testing.T) {
-	e := newEnv(t, false)
+	e := newSignInEnv(t, false)
 	for _, p := range append(gameplayPages, "/players/AAAAAAAAAAAAAAAAAAAAAA") {
 		resp, _ := e.do("GET", p, nil, nil)
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {

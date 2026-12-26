@@ -4,20 +4,30 @@
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="digest" value="{{.Digest}}">
   <h2>Game service <span class="applies">Used when the game service starts{{if .Running}}: restart it after saving{{end}}</span></h2>
-  <label for="host">Listen address <code>server.host</code></label>
-  <input id="host" name="host" value="{{.Form.Host}}" required spellcheck="false" inputmode="decimal">
-  <p class="hint">An address on this computer only, from 127.0.0.1 to 127.255.255.254; 127.0.0.1 unless you need another. Other machines cannot connect.</p>
+  <label for="host">Address <code>server.host</code></label>
+  <select id="host" name="host">{{range .Hosts}}<option value="{{.Value}}" {{if eq .Value $.Data.Form.Host}}selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <p class="hint">For cabinets and emulators on your local network, choose this computer's address there. Games that connect to it are then told to use it, and emulators on this computer keep using 127.0.0.1. The original protocol has no protection: use it only on a network you trust, and never forward its port from the Internet. Your firewall may ask whether to allow e-AmuseLink; allow it on private networks.</p>
   <label for="port">Port <code>server.port</code></label>
   <input id="port" name="port" inputmode="numeric" value="{{.Form.Port}}" required>
-  <p class="hint">ArcadeDuck: [ArcadeSystem573] NetworkUnitServer is this address and port, such as 127.0.0.1:8080.</p>
-  <label for="services_host">Address games are told to use <code>server.services_host</code></label>
-  <input id="services_host" name="services_host" value="{{.Form.ServicesHost}}" required spellcheck="false">
-  <p class="hint">Host name or address, with an optional :port. 192.168.50.1 for ArcadeDuck.</p>
-  <label for="keepalive">Keepalive <code>server.keepalive</code></label>
-  <input id="keepalive" name="keepalive" value="{{.Form.Keepalive}}" spellcheck="false">
-  <p class="hint">Given to every game in place of its own keepalive address. Leave empty to use each game's own.</p>
-  <label for="shop_server">ee'mall shop server <code>eemall_shopserver.server_addr</code></label>
-  <input id="shop_server" name="shop_server" value="{{.Form.ShopServer}}" spellcheck="false">
+  <p class="hint">Original cabinets need port 80. ArcadeDuck: [ArcadeSystem573] NetworkUnitServer is 127.0.0.1 and this port, such as 127.0.0.1:8080.</p>
+  <details{{if .Errors}} open{{end}}>
+    <summary>Advanced: other addresses</summary>
+    <p class="hint">The defaults suit ArcadeDuck and the local network; most people never change these.</p>
+    <label for="host_other">Another address to listen on</label>
+    <input id="host_other" name="host_other" spellcheck="false" inputmode="decimal">
+    <p class="hint">Used instead of the one chosen above when filled in: from 127.0.0.1 to 127.255.255.254, or a private address this computer will have later.</p>
+    <label for="services_host">Address games are told to use <code>server.services_host</code></label>
+    <input id="services_host" name="services_host" value="{{.Form.ServicesHost}}" spellcheck="false">
+    <p class="hint">Host name or address, with an optional :port. 192.168.50.1 for ArcadeDuck; games on the local network are then told this computer's address instead. Any other value is given to them too.</p>
+    <label for="lan_services_host">Address games on the local network are told to use <code>server.lan_services_host</code></label>
+    <input id="lan_services_host" name="lan_services_host" value="{{.Form.LANServices}}" spellcheck="false" placeholder="automatic">
+    <p class="hint">{{with .Automatic}}Now <code>{{.}}</code>. {{end}}Leave empty for automatic. Emulators on other computers that have a virtual network like ArcadeDuck's need 192.168.50.1 here.</p>
+    <label for="keepalive">Keepalive <code>server.keepalive</code></label>
+    <input id="keepalive" name="keepalive" value="{{.Form.Keepalive}}" spellcheck="false">
+    <p class="hint">Given to every game in place of its own keepalive address, except that ArcadeDuck's is replaced for games on the local network. Leave empty to use each game's own.</p>
+    <label for="shop_server">ee'mall shop server <code>eemall_shopserver.server_addr</code></label>
+    <input id="shop_server" name="shop_server" value="{{.Form.ShopServer}}" spellcheck="false">
+  </details>
 
   <h2>Management page <span class="applies">Used when e-AmuseLink next starts</span></h2>
   <label for="management_port">Port <code>management.port</code></label>

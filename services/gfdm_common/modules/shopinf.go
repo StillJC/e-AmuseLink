@@ -5,19 +5,20 @@ import (
 	"fmt"
 
 	internal_models "github.com/StillJC/e-AmuseLink/internal/models"
+	"github.com/StillJC/e-AmuseLink/internal/services_manager"
 	"github.com/StillJC/e-AmuseLink/services/gfdm_common/models"
 	"github.com/StillJC/e-AmuseLink/utils"
 )
 
 type moduleShopinf struct {
-	name          string
-	serverAddress string
+	name    string
+	manager services_manager.ServicesManager
 }
 
-func NewModuleShopinf(serverAddress string) *moduleShopinf {
+func NewModuleShopinf(manager services_manager.ServicesManager) *moduleShopinf {
 	return &moduleShopinf{
-		name:          "shopinf",
-		serverAddress: serverAddress,
+		name:    "shopinf",
+		manager: manager,
 	}
 }
 
@@ -55,7 +56,7 @@ func (m *moduleShopinf) getsservip(elm internal_models.MethodXmlElement) (any, e
 		Method:  elm.Method,
 
 		ShopServerIp: models.Response_Shopinf_GetSServIp_ShopServerIp{
-			IpAddress: m.serverAddress,
+			IpAddress: m.manager.ShopServer(elm.Ctx),
 		},
 	}, nil
 }

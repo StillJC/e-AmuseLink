@@ -50,7 +50,9 @@ type ServicesManager interface {
 
 	// Special functions for services module
 	GetRegisteredServiceModules(model models.ModelString) map[string]Module
-	Url(name string, module Module) string
+	Url(ctx context.Context, name string, module Module) string
+	// ShopServer returns the ee'mall shop server's address for the game that sent the request with context ctx.
+	ShopServer(ctx context.Context) string
 }
 
 type Service interface {
@@ -65,18 +67,26 @@ type servicesManager struct {
 	// Requests are handled concurrently: the cache of which service accepts a model is guarded.
 	serviceMapKeyLookupLock sync.RWMutex
 	serviceMapKeyLookup     map[string]string
-	config                  config.Config
+	advertised, onLAN       config.Advertised // what games are told, and those on the LAN
 	observer                RequestObserver
 }
 
 // RequestObserver learns of every request that reached the services: one with a valid model and source ID, which the
-// cabinet reports about itself and nothing authenticates. client is the remote client credential the request came
-// with, "" for one from this computer. ok is false when a call in it failed.
+// cabinet reports about itself and nothing authenticates. ok is false when a call in it failed.
 type RequestObserver interface {
-	RequestHandled(model models.ModelString, srcid string, client string, call string, ok bool)
+	RequestHandled(model models.ModelString, srcid string, from Origin, call string, ok bool)
 }
 
-type clientKey struct{}
+// Origin is how a request reached this server, as its connection shows: the zero value for this computer.
+type Origin struct {
+	Client string // the remote client credential it came with
+	LAN    string // the IP address it came from, when it was received on the local network's address
+}
+
+type (
+	clientKey struct{}
+	lanKey    struct{}
+)
 
 // WithClient marks a request's context as received from the remote client with credential id. Only the remote
 // listener sets it, from the TLS connection.
@@ -84,7 +94,18 @@ func WithClient(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, clientKey{}, id)
 }
 
-// Client returns the remote client credential a request came with, or "" for a request from this computer.
+// WithLAN marks a request's context as received over the local network from address. Only the game service sets it,
+// from the connection.
+func WithLAN(ctx context.Context, address string) context.Context {
+	return context.WithValue(ctx, lanKey{}, address)
+}
+
+func lan(ctx context.Context) string {
+	address, _ := ctx.Value(lanKey{}).(string)
+	return address
+}
+
+// Client returns the remote client credential a request came with, or "" for any other request.
 func Client(ctx context.Context) string {
 	id, _ := ctx.Value(clientKey{}).(string)
 	return id
@@ -123,10 +144,21 @@ func (m *servicesManager) UrlPath(name string, module Module) string {
 	return strings.Replace("/"+strings.Join([]string{name, module.Name()}, "/"), "//", "/", -1)
 }
 
-func (m *servicesManager) Url(name string, module Module) string {
+// told returns what the game that sent the request with context ctx is told of addresses.
+func (m *servicesManager) told(ctx context.Context) config.Advertised {
+	if lan(ctx) != "" {
+		return m.onLAN
+	}
+	return m.advertised
+}
+
+func (m *servicesManager) ShopServer(ctx context.Context) string { return m.told(ctx).ShopServer }
+
+func (m *servicesManager) Url(ctx context.Context, name string, module Module) string {
+	told := m.told(ctx)
 	// The configured keepalive replaces every service's own.
-	if module.Name() == "keepalive" && m.config.Server.Keepalive != "" {
-		return m.config.Server.Keepalive
+	if module.Name() == "keepalive" && told.Keepalive != "" {
+		return told.Keepalive
 	}
 
 	urlOverride := module.Url()
@@ -135,7 +167,7 @@ func (m *servicesManager) Url(name string, module Module) string {
 		return *urlOverride
 	}
 
-	return m.config.MakeUrl("/")
+	return "http://" + told.Services + "/"
 }
 
 type MethodLookup map[string]func(models.RequestCall) (any, error)
@@ -321,8 +353,8 @@ func (m *servicesManager) Handler(c echo.Context) error {
 	firstCall := ""
 	ok := false
 	if m.observer != nil {
-		client := Client(req.Context())
-		defer func() { m.observer.RequestHandled(modelmodels, srcid, client, firstCall, ok) }()
+		from := Origin{Client: Client(req.Context()), LAN: lan(req.Context())}
+		defer func() { m.observer.RequestHandled(modelmodels, srcid, from, firstCall, ok) }()
 	}
 
 	responses := []any{}
@@ -425,7 +457,8 @@ func NewServicesManagerWithObserver(config config.Config, observer RequestObserv
 		serviceMap:          map[string]Service{},
 		moduleMapsByService: map[string]ModuleMap{},
 		serviceMapKeyLookup: map[string]string{},
-		config:              config,
+		advertised:          config.Advertised(false),
+		onLAN:               config.Advertised(true),
 		observer:            observer,
 	}
 }

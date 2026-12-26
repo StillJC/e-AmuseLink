@@ -64,6 +64,7 @@ var packaged = []struct{ from, to string }{
 	{"THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"},
 	{"docs/CATALOG.md", "docs/CATALOG.md"},
 	{"docs/LICENSING.md", "docs/LICENSING.md"},
+	{"docs/LAN.md", "docs/LAN.md"},
 	{"docs/REMOTE.md", "docs/REMOTE.md"},
 	{"docs/REMOTE_CLIENT.md", "docs/REMOTE_CLIENT.md"},
 	{"config.arcadeduck.yml", "docs/config.arcadeduck.yml"},

@@ -134,10 +134,14 @@ func serveChecked(c echo.Context, resolved string, private *privateFiles) error 
 	return nil
 }
 
-// folderHandler serves a folder exposed whole (static.expose_folders), on this computer's listener only: any regular
-// file inside it, links resolved, that is not private. Folders are not listed and have no index page.
+// folderHandler serves a folder exposed whole (static.expose_folders) to requests received on a loopback address only,
+// not on the local network's, which has the same router: any regular file inside it, links resolved, that is not
+// private. Folders are not listed and have no index page.
 func folderHandler(root string, private *privateFiles) echo.HandlerFunc {
 	return func(c echo.Context) error {
+		if !onLoopback(c.Request()) {
+			return echo.ErrNotFound
+		}
 		p, err := url.PathUnescape(c.Param("*"))
 		if err != nil {
 			return echo.ErrNotFound
@@ -159,12 +163,12 @@ func folderHandler(root string, private *privateFiles) echo.HandlerFunc {
 
 // staticRoutes are the configured update files.
 type staticRoutes struct {
-	files   map[string]staticFile // by URL path, as the router matches it: the same on both listeners
-	folders map[string]string     // URL prefix → folder, links resolved: this computer's listener only
+	files   map[string]staticFile // by URL path, as the router matches it: the same on every listener
+	folders map[string]string     // URL prefix → folder, links resolved: loopback only; see folderHandler
 	private *privateFiles
 }
 
-// register adds the routes: files on both routers, folders on the local one only.
+// register adds the routes: files on both routers, folders on the game service's own only.
 func (s *staticRoutes) register(local, remoteRouter *echo.Echo) {
 	paths := make([]string, 0, len(s.files))
 	for p := range s.files {
@@ -182,7 +186,7 @@ func (s *staticRoutes) register(local, remoteRouter *echo.Echo) {
 
 // loadStaticRoutes reads the static configuration. Relative paths are inside the data folder. A file list names the
 // files to serve; each must resolve, links included, to a regular file inside its folder that is not private. A URL
-// path listed more than once is served from its last entry, on both listeners. Folders exposed whole are served to
+// path listed more than once is served from its last entry, on every listener. Folders exposed whole are served to
 // this computer only.
 func loadStaticRoutes(cfg *config.Config, dataDir, dbPath string, logger *log.Logger) (*staticRoutes, error) {
 	s := &staticRoutes{files: map[string]staticFile{}, folders: map[string]string{}, private: newPrivateFiles(dataDir, dbPath)}

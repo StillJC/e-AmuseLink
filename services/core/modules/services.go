@@ -54,7 +54,7 @@ func (m *ModuleServices) get(elm internal_models.MethodXmlElement) (any, error) 
 	for _, entry := range modules {
 		serviceItems = append(serviceItems, models.Response_Services_Get_Item{
 			Name: entry.Name(),
-			Url:  m.manager.Url(elm.Model.Model(), entry),
+			Url:  m.manager.Url(elm.Ctx, elm.Model.Model(), entry),
 		})
 	}
 

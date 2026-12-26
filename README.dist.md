@@ -1,8 +1,8 @@
 # e-AmuseLink
 
 A self-hosted e-AMUSEMENT server for first-generation GuitarFreaks and DrumMania games, for use with original
-hardware or an emulator such as ArcadeDuck. It runs on this computer only: it is not made for, and must not be
-offered as, a public or network server.
+hardware or an emulator such as ArcadeDuck, on this computer or on a local network you trust. No accounts, passwords
+or certificates are needed. It must not be offered to the Internet. Original hardware has not been tested yet.
 
 This package is a portable build, identified by its source revision (see `SOURCE.txt`). e-AmuseLink has no version
 number yet. Nothing needs installing: no Go, SQLite, Python, database tools or game files.
@@ -11,8 +11,8 @@ number yet. Nothing needs installing: no Go, SQLite, Python, database tools or g
 
 1. Unpack the folder anywhere you can write to (paths with spaces or non-English letters are fine).
 2. Start `e-AmuseLink.exe` (Windows) or `./e-amuselink` (Linux).
-3. On first start it makes a `data` folder beside the program, prints a one-time sign-in link for the management page
-   and opens it in your browser. Keep the window open while you play; close it with Ctrl+C, or with Shut down on
+3. On first start it makes a `data` folder beside the program, and opens the management page in your browser. The page
+   is at `http://127.0.0.1:8081` whenever e-AmuseLink runs. Keep the window open while you play; close it with Ctrl+C, or with Shut down on
    the management page.
 
 ```
@@ -31,6 +31,13 @@ The default settings suit ArcadeDuck's emulated System 573 network unit: e-Amuse
 `127.0.0.1:8080` and tells the game to reach it at `192.168.50.1`, the address ArcadeDuck's virtual network uses.
 In ArcadeDuck, set `[ArcadeSystem573] NetworkUnitServer = 127.0.0.1:8080` (`docs/config.arcadeduck.yml` shows the
 matching e-AmuseLink settings with notes). Start e-AmuseLink first, then the game.
+
+## Cabinets and emulators on your network
+
+On the Configuration page, choose this computer's local network address, save, and restart the game service from the
+Overview. Original cabinets need port 80 and a DNS entry on your network. Read `docs/LAN.md` first; it also says what has
+and has not been tested. The protocol has no protection: use a network you trust, and never forward the port from the
+Internet.
 
 ## Supported games
 
@@ -57,7 +64,8 @@ wrote. Nor does e-AmuseLink carry a profile from one generation into another: ea
 
 - **Game service:** `server.host` and `server.port` in `config.yml`, or the Configuration page. The default is
   `127.0.0.1:8080`. The host may be any IPv4 loopback address, 127.0.0.1 to 127.255.255.254 (Windows and Linux
-  answer on all of them); any other address is refused, because the original protocol is not safe on a network.
+  answer on all of them), or this computer's private address on your local network, which then serves both (see
+  `docs/LAN.md`). Public addresses and `0.0.0.0` are refused: the original protocol is not safe there.
 - **Management page:** `management.port` (default 8081), always on 127.0.0.1. Each port must be free.
 - **Remote connections (optional, off by default):** the `remote` section, for client programs on other computers
   holding a credential this server issued, over TLS. See `docs/REMOTE.md`; client implementers see
@@ -66,9 +74,14 @@ wrote. Nor does e-AmuseLink carry a profile from one generation into another: ea
 ## The management page
 
 A page in your browser on this computer: overview, games, players, rankings, statistics, configuration, database
-backups and restore, active and earlier cabinets, logs, and About. Sign in with the one-time link printed when
-e-AmuseLink starts (it works once, within five minutes; the sign-in page can print a new one). `--no-browser` prints
-the link without opening a browser. Sign out when others use this computer: browsers share a site's cookies across its ports.
+backups and restore, active and earlier cabinets, logs, and About. It opens without signing in: anyone using this
+computer can manage the server, and other computers cannot reach the page. `--no-browser` prints its address without
+opening a browser.
+
+With remote connections enabled, or `sign_in: true` in the `management` section of `config.yml`, it asks for the
+one-time link printed when e-AmuseLink starts (it works once, within five minutes; the sign-in page can print a new
+one). After such a change to `config.yml`, shut e-AmuseLink down and start it again; restarting only the game service is
+refused. Sign out when others use this computer: browsers share a site's cookies across its ports.
 
 ## Without the management page
 
@@ -115,7 +128,8 @@ e-AmuseLink refuses to start and says why.
   `backups/replaced-<time>/`, and the newer program can use it again. The older program refuses to open or restore a
   database from the newer one, and leaves it unchanged. Database schema versions so far: 1 and 2 (earlier test
   builds), 3 (song catalog), 4 (GF11/DM10 card registration; this build). Older programs also refuse a `config.yml`
-  with a `remote` section: remove the section (or comment it out) before going back.
+  with a `remote` section, a `lan_services_host`, `sign_in` or `cabinet_inactive_after` line, or a local network address
+  as `server.host`: remove them (or comment them out) and set the host to `127.0.0.1` before going back.
 
 Do not open the database with other programs while e-AmuseLink runs or during a restore.
 
@@ -127,7 +141,9 @@ does not know is shown alone. No game media or download is needed. See `docs/CAT
 
 ## Known limitations
 
-- By default, local use only. Remote connections, when enabled, are for client programs holding a credential (not for
+- Original cabinets have not been tested, and ArcadeDuck connects to an e-AmuseLink on its own computer only. See
+  `docs/LAN.md`.
+- By default, this computer only. Remote connections, when enabled, are for client programs holding a credential (not for
   original cabinets) and have been tested on loopback only with synthetic clients; ArcadeDuck has no remote mode yet.
   The management page is never remote. Public hosting, user accounts, moderation and score validation are not part of
   this build.

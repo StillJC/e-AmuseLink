@@ -318,7 +318,7 @@ func TestMissingDatabaseIsNotRecreated(t *testing.T) {
 
 func TestInvalidConfigurationIsRefusedAtOpen(t *testing.T) {
 	dir, _ := dataDirWithPort(t, `host: "127.0.0.1"`, `host: "0.0.0.0"`)
-	if _, err := Open(Options{DataDir: dir, Schemas: schemas(t)}); err == nil || !strings.Contains(err.Error(), "loopback") {
+	if _, err := Open(Options{DataDir: dir, Schemas: schemas(t)}); err == nil || !strings.Contains(err.Error(), "server.host \"0.0.0.0\"") {
 		t.Fatalf("got %v", err)
 	}
 	// The failed open released the folder: once the configuration is fixed, it opens.

@@ -39,6 +39,9 @@ type ConfigFile struct {
 	Management   string // management host:port
 	DatabaseFile string // database.datasource, inside the data folder
 	Remote       bool   // remote.enabled
+	SignIn       bool   // whether the management page needs signing in to
+	LAN          bool   // whether server.host is on the local network
+	LANServices  string // what games there are told to use
 }
 
 // Config reads the configuration file.
@@ -54,6 +57,9 @@ func (a *App) Config() (ConfigFile, error) {
 		Management:   net.JoinHostPort(cfg.Management.Host, strconv.Itoa(cfg.Management.Port)),
 		DatabaseFile: cfg.Database.DataSource,
 		Remote:       cfg.Remote.Enabled,
+		SignIn:       cfg.SignInRequired(),
+		LAN:          cfg.LAN(),
+		LANServices:  cfg.Advertised(true).Services,
 	}, nil
 }
 
@@ -62,6 +68,16 @@ func (a *App) ManagementAddress() (string, error) {
 	c, err := a.Config()
 	return c.Management, err
 }
+
+// ErrFullRestart means that the configuration, changed since e-AmuseLink started, asks for another sign-in mode of the
+// management page than the page that runs has.
+var ErrFullRestart = errors.New("config.yml was changed in a way that changes whether the management page asks for " +
+	"signing in (remote.enabled or management.sign_in). Shut e-AmuseLink down and start it again to use it")
+
+// SetManagementSignIn says that a management page runs, for as long as this process does, and whether it asks for
+// signing in. From then on Start refuses a configuration that needs it otherwise, with ErrFullRestart, so that remote
+// connections, say, do not start beside a page opened without signing in.
+func (a *App) SetManagementSignIn(required bool) { a.managementSignIn.Store(&required) }
 
 // errClosed is returned after Close has released the data folder.
 var errClosed = errors.New("closed")

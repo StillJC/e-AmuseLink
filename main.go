@@ -60,9 +60,10 @@ Usage:
   e-AmuseLink version
 
 The management page is a browser page on this computer (http://127.0.0.1:8081 unless config.yml says
-otherwise). On start, e-AmuseLink opens it in the default browser with a one-time access link, which it also
-prints here. --no-browser only prints the link. --headless runs the game service alone, without the management
-page, and exits if the game service fails, for running under a service manager or a script.
+otherwise). On start, e-AmuseLink prints its address here and opens it in the default browser. --no-browser
+only prints it. With remote connections enabled, the page needs a one-time access link, which is printed and
+opened instead. --headless runs the game service alone, without the management page, and exits
+if the game service fails, for running under a service manager or a script.
 
 The data folder defaults to "data" beside the executable. It holds config.yml, server.db, backups and logs.
 An eamold folder (config.yml and server.db) can be used directly with --data; its database is backed up
@@ -348,7 +349,7 @@ func serveManaged(ctx context.Context, a *app.App, openBrowser bool, console io.
 		fmt.Fprintln(console, "the game service did not start; see the management page")
 	}
 
-	link := m.PrintAccessLink()
+	link := m.PrintLink()
 	if openBrowser {
 		if err := manage.OpenBrowser(link); err != nil {
 			fmt.Fprintf(console, "could not open a browser (%v); open the link above, or http://%s, yourself\n",

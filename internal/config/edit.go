@@ -19,6 +19,7 @@ type Settings struct {
 	Host           string // server.host
 	Port           int    // server.port
 	ServicesHost   string // server.services_host
+	LANServices    string // server.lan_services_host
 	Keepalive      string // server.keepalive
 	ShopServer     string // eemall_shopserver.server_addr
 	ManagementPort int    // management.port
@@ -29,6 +30,7 @@ func (c *Config) Settings() Settings {
 		Host:           c.Server.Host,
 		Port:           c.Server.Port,
 		ServicesHost:   c.Server.ServicesUrl,
+		LANServices:    c.Server.LANServicesHost,
 		Keepalive:      c.Server.Keepalive,
 		ShopServer:     c.EemallShopServer.ServerAddress,
 		ManagementPort: c.Management.Port,
@@ -39,6 +41,7 @@ func (c *Config) apply(s Settings) {
 	c.Server.Host = s.Host
 	c.Server.Port = s.Port
 	c.Server.ServicesUrl = s.ServicesHost
+	c.Server.LANServicesHost = s.LANServices
 	c.Server.Keepalive = s.Keepalive
 	c.EemallShopServer.ServerAddress = s.ShopServer
 	c.Management.Port = s.ManagementPort
@@ -55,6 +58,9 @@ func (s Settings) Changed(t Settings) []string {
 	}
 	if s.ServicesHost != t.ServicesHost {
 		keys = append(keys, "server.services_host")
+	}
+	if s.LANServices != t.LANServices {
+		keys = append(keys, "server.lan_services_host")
 	}
 	if s.Keepalive != t.Keepalive {
 		keys = append(keys, "server.keepalive")
@@ -110,6 +116,7 @@ func Edit(data []byte, s Settings) ([]byte, error) {
 		{"server", "host", s.Host, s.Host != current.Host, false},
 		{"server", "port", strconv.Itoa(s.Port), s.Port != current.Port, true},
 		{"server", "services_host", s.ServicesHost, s.ServicesHost != current.ServicesHost, false},
+		{"server", "lan_services_host", s.LANServices, s.LANServices != current.LANServices, false},
 		{"server", "keepalive", s.Keepalive, s.Keepalive != current.Keepalive, false},
 		{"eemall_shopserver", "server_addr", s.ShopServer, s.ShopServer != current.ShopServer, false},
 		{"management", "port", strconv.Itoa(s.ManagementPort), s.ManagementPort != current.ManagementPort, true},

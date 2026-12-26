@@ -163,3 +163,6 @@ div.stale { opacity: .55; }
 .seen-inactive::before { content: "○"; }
 tr.inactive { color: var(--muted); }
 .generation td code { white-space: nowrap; }
+
+details { margin: 1.25rem 0; border: 1px solid var(--line); border-radius: 8px; padding: .6rem .9rem; }
+summary { cursor: pointer; font-weight: 600; }

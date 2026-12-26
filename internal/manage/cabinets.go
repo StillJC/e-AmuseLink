@@ -100,7 +100,7 @@ func (s *Server) cabinets() cabinetsData {
 			Ago: duration(now.Sub(c.LastSeen))})
 	}
 	// An order that requests do not change, so that rows stay in place while the page updates: by model, this
-	// computer's first, then by client and first request.
+	// computer's first, then by LAN address, then by client, and by first request.
 	sort.SliceStable(list, func(i, j int) bool {
 		a, b := &list[i], &list[j]
 		switch {
@@ -110,6 +110,8 @@ func (s *Server) cabinets() cabinetsData {
 			return a.ClientName < b.ClientName
 		case a.Client != b.Client:
 			return a.Client < b.Client
+		case a.LAN != b.LAN:
+			return a.LAN < b.LAN
 		case !a.FirstSeen.Equal(b.FirstSeen):
 			return a.FirstSeen.Before(b.FirstSeen)
 		}

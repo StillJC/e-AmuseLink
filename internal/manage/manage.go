@@ -2,31 +2,33 @@
 // listener, separate from the game service's. It shows and controls the server through internal/app and does
 // nothing app does not offer.
 //
-// Security model. The listener is on 127.0.0.1 only, and its one origin is http://127.0.0.1:port. Any program on
-// this computer can connect, and web pages in the user's browser can send requests to it, so being local is not
-// taken as authorization:
+// Security model. The listener is on 127.0.0.1 only, and its one origin is http://127.0.0.1:port. By default the page
+// opens without signing in: whoever can use this computer, and any program on it, may manage the server. Web pages in
+// the user's browser can send requests here too, and they are not trusted:
 //   - A request must name this listener in its Host header (127.0.0.1:port), which defeats DNS rebinding: a page on
 //     another site that resolves its name to 127.0.0.1 still sends its own name. A GET for localhost:port is sent to
-//     the 127.0.0.1 address, so that there is one origin and one cookie; anything else for localhost is refused.
-//   - Every page but the sign-in page needs a session. A session is started with a one-time access code, valid for
-//     five minutes, that the person who started e-AmuseLink receives on its console, in a link whose code is in the
-//     URL fragment, which browsers never send to servers or in Referer headers; the sign-in page's script sends it
-//     in a POST and removes it from the address bar and history entry. The session cookie is HttpOnly and
-//     SameSite=Strict, and is not Secure, as the listener is plain HTTP.
+//     the 127.0.0.1 address, so that there is one origin; anything else for localhost is refused.
+//   - Another site may lead the browser to a page here, as a link does, and nothing else: what the browser says it
+//     loads for another site (Sec-Fetch-Site) as part of a page or from a script is refused.
 //   - Every POST must come from a page of this listener (its Origin header) and carry the session's CSRF token.
 //     No GET changes anything. No response allows cross-origin reading (no CORS headers), and a Content-Security-
 //     Policy allows only this listener's own scripts, styles and images, and no framing.
 //
-// Limits. It does not protect against programs running as the same user, which can read the console, the data
-// folder and this process. Nor does it protect the session cookie from other web servers on 127.0.0.1: browsers
+// Sign-in. With remote connections enabled, or as management.sign_in says, every page but the sign-in page needs a
+// session of its own. It is started with a one-time access code, valid for five minutes, that the person who started
+// e-AmuseLink receives on its console, in a link whose code is in the URL fragment, which browsers never send to
+// servers or in Referer headers; the sign-in page's script sends it in a POST and removes it from the address bar and
+// history entry. The session cookie is HttpOnly and SameSite=Strict, and is not Secure, as the listener is plain HTTP.
+//
+// Limits of sign-in. It does not protect against programs running as the same user, which can read the console, the
+// data folder and this process. Nor does it protect the session cookie from other web servers on 127.0.0.1: browsers
 // send a host's cookies to every port of it, so a server on another port of 127.0.0.1, run by any user of this
 // computer, receives the cookie when this browser visits it, and could use it here until the session ends (on
 // sign-out, after two hours unused, after twelve hours, or when e-AmuseLink exits). The port in the cookie's name
 // only keeps two e-AmuseLink instances from overwriting each other's cookie; neither it, SameSite nor the Host
 // check changes which servers receive it. Signing out when done limits the exposure. HTTPS alone would not close
 // this gap, since cookies are not kept apart by port: a Secure cookie still reaches an HTTPS server on another port
-// of the same host. S5 keeps the management page on this computer, so this is unchanged; keeping the
-// credential out of cookies is recorded for S6.
+// of the same host. Keeping the credential out of cookies is recorded for S6.
 package manage
 
 import (
@@ -42,6 +44,7 @@ import (
 	"net/url"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,7 +65,8 @@ type Assets struct {
 type Options struct {
 	App    *app.App
 	Assets Assets
-	// Where access links are printed: the console of the person who started e-AmuseLink. Never the log.
+	// Where the page's address and access links are printed: the console of the person who started e-AmuseLink. Never
+	// the log.
 	Console io.Writer
 	// Asks the process to shut down; called after the shutdown page has been sent.
 	Shutdown func()
@@ -77,6 +81,7 @@ type Server struct {
 	shutdown func()
 	now      func() time.Time
 	log      *log.Logger
+	signIn   bool // see config.SignInRequired; decided once, at start, and held to by app.Start
 	auth     *auth
 	pages    map[string]*template.Template
 	// Parts of pages that scripts load on their own: the Overview's gameplay section and the Cabinets page's list.
@@ -108,6 +113,10 @@ func New(opts Options) (*Server, error) {
 	if now == nil {
 		now = time.Now
 	}
+	cfg, err := opts.App.Config()
+	if err != nil {
+		return nil, err
+	}
 	pages, err := parsePages()
 	if err != nil {
 		return nil, err
@@ -123,7 +132,8 @@ func New(opts Options) (*Server, error) {
 		shutdown: opts.Shutdown,
 		now:      now,
 		log:      log.New(opts.App.LogOutput(), "", log.LstdFlags),
-		auth:     newAuth(now),
+		signIn:   cfg.SignIn,
+		auth:     newAuth(now, cfg.SignIn),
 		pages:    pages,
 
 		fragments: fragments,
@@ -131,6 +141,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s.gameplay.Log = s.log.Printf
 	s.operation.Store("")
+	s.app.SetManagementSignIn(s.signIn)
 	return s, nil
 }
 
@@ -214,6 +225,16 @@ func (s *Server) PrintAccessLink() string {
 	return link
 }
 
+// PrintLink prints on the console the link that opens the page, and returns it: the page's address, which stays the
+// same, or with sign-in an access link.
+func (s *Server) PrintLink() string {
+	if s.signIn {
+		return s.PrintAccessLink()
+	}
+	fmt.Fprintf(s.console, "\nManagement page: %s\n\n", s.origin)
+	return s.origin
+}
+
 func (s *Server) cookieName() string { return "eamuselink_session_" + s.port }
 
 // The Host header value that names this listener: its one origin's.
@@ -260,9 +281,25 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				http.StatusMisdirectedRequest)
 			return
 		}
+		if foreign(r) {
+			http.Error(w, "Refused: this request came from another site.", http.StatusForbidden)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// foreign reports whether the browser says that a page of another site made the request, other than by leading the
+// browser here, as a link does. Every current browser sends these headers; their absence proves nothing, and nothing
+// that changes the server relies on them.
+func foreign(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site": // another port of 127.0.0.1 is the same site
+		return !((r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document")
+	}
+	return false
 }
 
 // recoverPanics answers a request whose handler panicked with a plain error, and logs only route, the fixed pattern
@@ -287,8 +324,11 @@ func (s *Server) recoverPanics(route string, next http.Handler) http.Handler {
 	})
 }
 
-// sessionID returns the request's valid session, or "".
+// sessionID returns the ID of the session a request belongs to, which need not be valid, or "".
 func (s *Server) sessionID(r *http.Request) string {
+	if !s.signIn {
+		return s.auth.shared
+	}
 	c, err := r.Cookie(s.cookieName())
 	if err != nil {
 		return ""
@@ -345,6 +385,13 @@ func (s *Server) action(h func(http.ResponseWriter, *http.Request, request) stri
 			return
 		}
 		if !s.auth.csrfMatches(id, r.PostForm.Get("csrf")) {
+			if !s.signIn {
+				// Most likely a page left open while e-AmuseLink was restarted. Shown anew, it works again.
+				s.auth.addFlash(id, flash{"error", "Nothing was done: that page was from before e-AmuseLink was last " +
+					"started. It is up to date now; try again."})
+				http.Redirect(w, r, pageOf(r.URL.Path), http.StatusSeeOther)
+				return
+			}
 			http.Error(w, "Refused: the form has expired. Go back, reload the page and try again.", http.StatusForbidden)
 			return
 		}
@@ -352,6 +399,16 @@ func (s *Server) action(h func(http.ResponseWriter, *http.Request, request) stri
 			http.Redirect(w, r, back, http.StatusSeeOther)
 		}
 	}
+}
+
+// pageOf returns the page that has the form for an action.
+func pageOf(action string) string {
+	for _, p := range []string{"/config", "/database", "/remote", "/shutdown"} {
+		if action == p || strings.HasPrefix(action, p+"/") {
+			return p
+		}
+	}
+	return "/"
 }
 
 func (s *Server) routes() http.Handler {
@@ -362,10 +419,12 @@ func (s *Server) routes() http.Handler {
 	handle("GET /static/", http.StripPrefix("/static/", s.staticFiles(static)))
 	handle("GET /favicon.ico", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.serveAsset(w, r, "icon.ico") }))
 
-	handle("GET /login", http.HandlerFunc(s.loginPage))
-	handle("POST /login", http.HandlerFunc(s.login))
-	handle("POST /login/link", http.HandlerFunc(s.newLink))
-	handle("POST /logout", s.action(s.logout))
+	handle("GET /login", http.HandlerFunc(s.loginPage)) // without sign-in, leads to the Overview
+	if s.signIn {
+		handle("POST /login", http.HandlerFunc(s.login))
+		handle("POST /login/link", http.HandlerFunc(s.newLink))
+		handle("POST /logout", s.action(s.logout))
+	}
 
 	handle("GET /{$}", s.page(s.overview))
 	handle("GET /config", s.page(s.configPage))
